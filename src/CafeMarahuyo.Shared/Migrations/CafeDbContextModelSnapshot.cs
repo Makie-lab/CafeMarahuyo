@@ -241,8 +241,8 @@ namespace CafeMarahuyo.Shared.Migrations
 
                     b.Property<string>("Role")
                         .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
                         .HasColumnName("role");
 
                     b.Property<string>("Username")
@@ -257,6 +257,345 @@ namespace CafeMarahuyo.Shared.Migrations
                         .IsUnique();
 
                     b.ToTable("users");
+                });
+
+            modelBuilder.Entity("CafeMarahuyo.Shared.Views.VwCategoryBreakdown", b =>
+                {
+                    b.Property<int>("CategoryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("category_id");
+
+                    b.Property<string>("CategoryName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("category_name");
+
+                    b.Property<string>("Icon")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("icon");
+
+                    b.Property<long>("ItemCount")
+                        .HasColumnType("bigint")
+                        .HasColumnName("item_count");
+
+                    b.Property<decimal>("TotalValue")
+                        .HasColumnType("numeric")
+                        .HasColumnName("total_value");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("vw_category_breakdown", (string)null);
+                });
+
+            modelBuilder.Entity("CafeMarahuyo.Shared.Views.VwDailyStockMovement", b =>
+                {
+                    b.Property<DateOnly>("MovementDate")
+                        .HasColumnType("date")
+                        .HasColumnName("movement_date");
+
+                    b.Property<long>("StockIn")
+                        .HasColumnType("bigint")
+                        .HasColumnName("stock_in");
+
+                    b.Property<long>("StockOut")
+                        .HasColumnType("bigint")
+                        .HasColumnName("stock_out");
+
+                    b.Property<long>("TransactionCount")
+                        .HasColumnType("bigint")
+                        .HasColumnName("transaction_count");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("vw_daily_stock_movement", (string)null);
+                });
+
+            modelBuilder.Entity("CafeMarahuyo.Shared.Views.VwDashboardSummary", b =>
+                {
+                    b.Property<long>("LowStockCount")
+                        .HasColumnType("bigint")
+                        .HasColumnName("low_stock_count");
+
+                    b.Property<long>("TodayStockIn")
+                        .HasColumnType("bigint")
+                        .HasColumnName("today_stock_in");
+
+                    b.Property<long>("TodayStockOut")
+                        .HasColumnType("bigint")
+                        .HasColumnName("today_stock_out");
+
+                    b.Property<long>("TodayTransactions")
+                        .HasColumnType("bigint")
+                        .HasColumnName("today_transactions");
+
+                    b.Property<long>("TotalItems")
+                        .HasColumnType("bigint")
+                        .HasColumnName("total_items");
+
+                    b.Property<decimal>("TotalValue")
+                        .HasColumnType("numeric")
+                        .HasColumnName("total_value");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("vw_dashboard_summary", (string)null);
+                });
+
+            modelBuilder.Entity("CafeMarahuyo.Shared.Views.VwInventoryItem", b =>
+                {
+                    b.Property<string>("CategoryIcon")
+                        .HasColumnType("text")
+                        .HasColumnName("category_icon");
+
+                    b.Property<int>("CategoryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("category_id");
+
+                    b.Property<string>("CategoryName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("category_name");
+
+                    b.Property<decimal>("CostPerUnit")
+                        .HasColumnType("numeric")
+                        .HasColumnName("cost_per_unit");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("text")
+                        .HasColumnName("description");
+
+                    b.Property<DateTime?>("EarliestExpiration")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("earliest_expiration");
+
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<int>("MinStockLevel")
+                        .HasColumnType("integer")
+                        .HasColumnName("min_stock_level");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer")
+                        .HasColumnName("quantity");
+
+                    b.Property<string>("StockStatus")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("stock_status");
+
+                    b.Property<decimal>("TotalValue")
+                        .HasColumnType("numeric")
+                        .HasColumnName("total_value");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("unit");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("vw_inventory_items", (string)null);
+                });
+
+            modelBuilder.Entity("CafeMarahuyo.Shared.Views.VwLowStockItem", b =>
+                {
+                    b.Property<string>("CategoryIcon")
+                        .HasColumnType("text")
+                        .HasColumnName("category_icon");
+
+                    b.Property<int>("CategoryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("category_id");
+
+                    b.Property<string>("CategoryName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("category_name");
+
+                    b.Property<decimal>("CostPerUnit")
+                        .HasColumnType("numeric")
+                        .HasColumnName("cost_per_unit");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("text")
+                        .HasColumnName("description");
+
+                    b.Property<DateTime?>("EarliestExpiration")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("earliest_expiration");
+
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<int>("MinStockLevel")
+                        .HasColumnType("integer")
+                        .HasColumnName("min_stock_level");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer")
+                        .HasColumnName("quantity");
+
+                    b.Property<decimal>("StockRatio")
+                        .HasColumnType("numeric")
+                        .HasColumnName("stock_ratio");
+
+                    b.Property<string>("StockStatus")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("stock_status");
+
+                    b.Property<decimal>("TotalValue")
+                        .HasColumnType("numeric")
+                        .HasColumnName("total_value");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("unit");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("vw_low_stock_items", (string)null);
+                });
+
+            modelBuilder.Entity("CafeMarahuyo.Shared.Views.VwTransactionHistory", b =>
+                {
+                    b.Property<int?>("BatchId")
+                        .HasColumnType("integer")
+                        .HasColumnName("batch_id");
+
+                    b.Property<string>("CategoryIcon")
+                        .HasColumnType("text")
+                        .HasColumnName("category_icon");
+
+                    b.Property<int>("CategoryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("category_id");
+
+                    b.Property<string>("CategoryName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("category_name");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTime?>("ExpirationDate")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expiration_date");
+
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<int>("ItemId")
+                        .HasColumnType("integer")
+                        .HasColumnName("item_id");
+
+                    b.Property<string>("ItemName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("item_name");
+
+                    b.Property<string>("ItemUnit")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("item_unit");
+
+                    b.Property<int>("NewQuantity")
+                        .HasColumnType("integer")
+                        .HasColumnName("new_quantity");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text")
+                        .HasColumnName("notes");
+
+                    b.Property<int>("PerformedBy")
+                        .HasColumnType("integer")
+                        .HasColumnName("performed_by");
+
+                    b.Property<string>("PerformedByName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("performed_by_name");
+
+                    b.Property<int>("PreviousQuantity")
+                        .HasColumnType("integer")
+                        .HasColumnName("previous_quantity");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer")
+                        .HasColumnName("quantity");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("type");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("vw_transaction_history", (string)null);
+                });
+
+            modelBuilder.Entity("CafeMarahuyo.Shared.Views.VwUser", b =>
+                {
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("display_name");
+
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("role");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("username");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("vw_users", (string)null);
                 });
 
             modelBuilder.Entity("CafeMarahuyo.Shared.Entities.InventoryBatch", b =>

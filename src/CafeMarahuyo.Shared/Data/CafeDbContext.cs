@@ -1,4 +1,5 @@
 using CafeMarahuyo.Shared.Entities;
+using CafeMarahuyo.Shared.Views;
 using Microsoft.EntityFrameworkCore;
 
 namespace CafeMarahuyo.Shared.Data
@@ -14,10 +15,28 @@ namespace CafeMarahuyo.Shared.Data
         public DbSet<InventoryItem> InventoryItems { get; set; } = null!;
         public DbSet<InventoryBatch> InventoryBatches { get; set; } = null!;
         public DbSet<Transaction> Transactions { get; set; } = null!;
+
+        // Read-only database VIEWS (created by Database/02_views.sql)
+        public DbSet<VwInventoryItem> VwInventoryItems { get; set; } = null!;
+        public DbSet<VwLowStockItem> VwLowStockItems { get; set; } = null!;
+        public DbSet<VwTransactionHistory> VwTransactionHistory { get; set; } = null!;
+        public DbSet<VwDailyStockMovement> VwDailyStockMovement { get; set; } = null!;
+        public DbSet<VwDashboardSummary> VwDashboardSummary { get; set; } = null!;
+        public DbSet<VwCategoryBreakdown> VwCategoryBreakdown { get; set; } = null!;
+        public DbSet<VwUser> VwUsers { get; set; } = null!;
         
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+
+            // Views (no primary key, read-only)
+            modelBuilder.Entity<VwInventoryItem>().HasNoKey().ToView("vw_inventory_items");
+            modelBuilder.Entity<VwLowStockItem>().HasNoKey().ToView("vw_low_stock_items");
+            modelBuilder.Entity<VwTransactionHistory>().HasNoKey().ToView("vw_transaction_history");
+            modelBuilder.Entity<VwDailyStockMovement>().HasNoKey().ToView("vw_daily_stock_movement");
+            modelBuilder.Entity<VwDashboardSummary>().HasNoKey().ToView("vw_dashboard_summary");
+            modelBuilder.Entity<VwCategoryBreakdown>().HasNoKey().ToView("vw_category_breakdown");
+            modelBuilder.Entity<VwUser>().HasNoKey().ToView("vw_users");
 
             // Indexes
             modelBuilder.Entity<User>().HasIndex(u => u.Username).IsUnique();

@@ -12,4 +12,9 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.2" />
   </ItemGroup>
 
+  <!-- SQL scripts for constraints, views and stored procedures (run by the migrations) -->
+  <ItemGroup>
+    <EmbeddedResource Include="Database\*.sql" LogicalName="CafeMarahuyo.Shared.Database.%(Filename)%(Extension)" />
+  </ItemGroup>
+
 </Project>

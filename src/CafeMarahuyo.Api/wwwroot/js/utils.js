@@ -52,12 +52,20 @@ function setupUserUI() {
 
     if (avatar) avatar.textContent = user.displayName.charAt(0).toUpperCase();
     if (displayName) displayName.textContent = user.displayName;
-    const isAdmin = ['admin', 'Inventory Manager', 'POS Manager'].includes(user.role);
-    if (role) role.textContent = isAdmin ? 'Inventory Manager' : 'Staff';
+    // Menus follow the API permissions (roles allowed by ck_users_role):
+    //   admin             -> everything, including Recipes and Users
+    //   Inventory Manager -> can also add, edit and delete inventory items
+    //   staff             -> stock in / stock out only
+    const isAdmin = user.role === 'admin';
+    const canManageInventory = isAdmin || user.role === 'Inventory Manager';
+    if (role) role.textContent = canManageInventory ? 'Inventory Manager' : 'Staff';
 
     // Show admin-only UI elements
     if (isAdmin) {
         document.querySelectorAll('[data-admin-only]').forEach(el => el.style.display = '');
+    }
+    if (canManageInventory) {
+        document.querySelectorAll('[data-inventory-manager]').forEach(el => el.style.display = '');
     }
 
     // Set up logout

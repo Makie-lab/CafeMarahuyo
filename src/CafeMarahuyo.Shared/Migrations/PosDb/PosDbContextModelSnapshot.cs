@@ -453,6 +453,286 @@ namespace CafeMarahuyo.Shared.Migrations.PosDb
                     b.ToTable("size_modifiers");
                 });
 
+            modelBuilder.Entity("CafeMarahuyo.Shared.Views.VwActivePromo", b =>
+                {
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("code");
+
+                    b.Property<string>("DiscountType")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("discount_type");
+
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime?>("ValidUntil")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("valid_until");
+
+                    b.Property<decimal>("Value")
+                        .HasColumnType("numeric")
+                        .HasColumnName("value");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("vw_active_promos", (string)null);
+                });
+
+            modelBuilder.Entity("CafeMarahuyo.Shared.Views.VwAvailableProduct", b =>
+                {
+                    b.Property<string>("CategoryName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("category_name");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("text")
+                        .HasColumnName("description");
+
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ImageUrl")
+                        .HasColumnType("text")
+                        .HasColumnName("image_url");
+
+                    b.Property<bool>("IsAvailable")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_available");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<decimal>("Price")
+                        .HasColumnType("numeric")
+                        .HasColumnName("price");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("vw_available_products", (string)null);
+                });
+
+            modelBuilder.Entity("CafeMarahuyo.Shared.Views.VwDailySales", b =>
+                {
+                    b.Property<DateOnly>("SaleDate")
+                        .HasColumnType("date")
+                        .HasColumnName("sale_date");
+
+                    b.Property<long>("TotalOrders")
+                        .HasColumnType("bigint")
+                        .HasColumnName("total_orders");
+
+                    b.Property<decimal>("TotalRevenue")
+                        .HasColumnType("numeric")
+                        .HasColumnName("total_revenue");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("vw_daily_sales", (string)null);
+                });
+
+            modelBuilder.Entity("CafeMarahuyo.Shared.Views.VwOrderLine", b =>
+                {
+                    b.Property<decimal>("AddonsTotal")
+                        .HasColumnType("numeric")
+                        .HasColumnName("addons_total");
+
+                    b.Property<string>("CustomizationsJson")
+                        .HasColumnType("text")
+                        .HasColumnName("customizations_json");
+
+                    b.Property<string>("IceLevel")
+                        .HasColumnType("text")
+                        .HasColumnName("ice_level");
+
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<int>("OrderId")
+                        .HasColumnType("integer")
+                        .HasColumnName("order_id");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("integer")
+                        .HasColumnName("product_id");
+
+                    b.Property<string>("ProductName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("product_name");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("integer")
+                        .HasColumnName("quantity");
+
+                    b.Property<string>("Size")
+                        .HasColumnType("text")
+                        .HasColumnName("size");
+
+                    b.Property<decimal>("SizeModifierPrice")
+                        .HasColumnType("numeric")
+                        .HasColumnName("size_modifier_price");
+
+                    b.Property<decimal>("Subtotal")
+                        .HasColumnType("numeric")
+                        .HasColumnName("subtotal");
+
+                    b.Property<string>("SugarLevel")
+                        .HasColumnType("text")
+                        .HasColumnName("sugar_level");
+
+                    b.Property<string>("Temperature")
+                        .HasColumnType("text")
+                        .HasColumnName("temperature");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasColumnType("numeric")
+                        .HasColumnName("unit_price");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("vw_order_lines", (string)null);
+                });
+
+            modelBuilder.Entity("CafeMarahuyo.Shared.Views.VwOrderSummary", b =>
+                {
+                    b.Property<decimal>("AmountTendered")
+                        .HasColumnType("numeric")
+                        .HasColumnName("amount_tendered");
+
+                    b.Property<string>("CashierName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("cashier_name");
+
+                    b.Property<decimal>("ChangeAmount")
+                        .HasColumnType("numeric")
+                        .HasColumnName("change_amount");
+
+                    b.Property<string>("DiscountType")
+                        .HasColumnType("text")
+                        .HasColumnName("discount_type");
+
+                    b.Property<decimal>("DiscountValue")
+                        .HasColumnType("numeric")
+                        .HasColumnName("discount_value");
+
+                    b.Property<int>("Id")
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    b.Property<long>("ItemCount")
+                        .HasColumnType("bigint")
+                        .HasColumnName("item_count");
+
+                    b.Property<string>("ItemsText")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("items_text");
+
+                    b.Property<DateTime>("OrderDate")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("order_date");
+
+                    b.Property<string>("OrderNumber")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("order_number");
+
+                    b.Property<string>("OrderType")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("order_type");
+
+                    b.Property<string>("PaymentMode")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("payment_mode");
+
+                    b.Property<string>("PaymentReference")
+                        .HasColumnType("text")
+                        .HasColumnName("payment_reference");
+
+                    b.Property<string>("PaymentStatus")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("payment_status");
+
+                    b.Property<string>("PromoCode")
+                        .HasColumnType("text")
+                        .HasColumnName("promo_code");
+
+                    b.Property<decimal>("PromoDiscount")
+                        .HasColumnType("numeric")
+                        .HasColumnName("promo_discount");
+
+                    b.Property<string>("ReceiptFooter")
+                        .HasColumnType("text")
+                        .HasColumnName("receipt_footer");
+
+                    b.Property<decimal>("Subtotal")
+                        .HasColumnType("numeric")
+                        .HasColumnName("subtotal");
+
+                    b.Property<decimal>("TaxAmount")
+                        .HasColumnType("numeric")
+                        .HasColumnName("tax_amount");
+
+                    b.Property<decimal>("TotalAmount")
+                        .HasColumnType("numeric")
+                        .HasColumnName("total_amount");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("vw_order_summary", (string)null);
+                });
+
+            modelBuilder.Entity("CafeMarahuyo.Shared.Views.VwProductRecipe", b =>
+                {
+                    b.Property<int>("IngredientId")
+                        .HasColumnType("integer")
+                        .HasColumnName("ingredient_id");
+
+                    b.Property<int>("InventoryItemId")
+                        .HasColumnType("integer")
+                        .HasColumnName("inventory_item_id");
+
+                    b.Property<string>("InventoryItemName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("inventory_item_name");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("integer")
+                        .HasColumnName("product_id");
+
+                    b.Property<string>("ProductName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("product_name");
+
+                    b.Property<int>("QuantityRequired")
+                        .HasColumnType("integer")
+                        .HasColumnName("quantity_required");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("unit");
+
+                    b.ToTable((string)null);
+
+                    b.ToView("vw_product_recipes", (string)null);
+                });
+
             modelBuilder.Entity("CafeMarahuyo.Shared.Entities.OrderItem", b =>
                 {
                     b.HasOne("CafeMarahuyo.Shared.Entities.Order", "Order")

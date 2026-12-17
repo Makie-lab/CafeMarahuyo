@@ -10,7 +10,8 @@ using System;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
-builder.Services.AddControllers();
+// PostgresExceptionFilter turns errors raised by stored procedures and constraints into { error: "..." } responses.
+builder.Services.AddControllers(options => options.Filters.Add<CafeMarahuyo.Api.Filters.PostgresExceptionFilter>());
 
 // Add DbContexts
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") 
@@ -45,7 +46,9 @@ using (var scope = app.Services.CreateScope())
     var cafeContext = scope.ServiceProvider.GetRequiredService<CafeDbContext>();
     var posContext = scope.ServiceProvider.GetRequiredService<PosDbContext>();
     
-    // Migrate and seed Data
+    // Migrate and seed Data.
+    // Order matters: the inventory context first, then the POS context, whose last migration
+    // installs the constraints, views and stored procedures for both modules.
     DbInitializer.Initialize(cafeContext);
     PosDbInitializer.Initialize(posContext);
 }

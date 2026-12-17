@@ -1,22 +1,29 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using CafeMarahuyo.Shared.Data;
 using CafeMarahuyo.Shared.DTOs;
 using CafeMarahuyo.Shared.Entities;
+using CafeMarahuyo.Shared.Views;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
-using System.Text;
 
 namespace CafeMarahuyo.Api.Controllers
 {
+    /// <summary>
+    /// Inventory items and stock movement.
+    /// Reads use the view vw_inventory_items; every change calls a stored procedure:
+    /// sp_add_inventory_item, sp_update_inventory_item, sp_delete_inventory_item, sp_stock_in, sp_stock_out.
+    /// </summary>
     [ApiController]
     [Route("api/inventory")]
     [Authorize]
     public class InventoryController : ControllerBase
     {
+        private static readonly TimeZoneInfo PhTime = TimeZoneInfo.CreateCustomTimeZone("PH", TimeSpan.FromHours(8), "PH", "PH");
         private readonly CafeDbContext _context;
 
         public InventoryController(CafeDbContext context)
@@ -31,29 +38,26 @@ namespace CafeMarahuyo.Api.Controllers
             return Ok(categories);
         }
 
+        // VIEW: vw_inventory_items
         [HttpGet("export/excel")]
         public async Task<IActionResult> ExportExcel(
             [FromQuery] string? date_from, 
             [FromQuery] string? date_to)
         {
-            var query = _context.InventoryItems
-                .Include(i => i.Category)
-                .Include(i => i.Batches)
-                .AsQueryable();
-
+            var query = _context.VwInventoryItems.AsQueryable();
             var filename = "cafe_marahuyo_inventory";
 
             if (!string.IsNullOrEmpty(date_from) && DateTime.TryParse(date_from, out var dtFrom))
             {
                 // Parse as local PH time, then to UTC
-                dtFrom = TimeZoneInfo.ConvertTimeToUtc(dtFrom, TimeZoneInfo.CreateCustomTimeZone("PH", TimeSpan.FromHours(8), "PH", "PH"));
+                dtFrom = TimeZoneInfo.ConvertTimeToUtc(dtFrom, PhTime);
                 query = query.Where(i => i.UpdatedAt >= dtFrom);
                 filename += $"_from_{date_from}";
             }
 
             if (!string.IsNullOrEmpty(date_to) && DateTime.TryParse(date_to, out var dtTo))
             {
-                dtTo = TimeZoneInfo.ConvertTimeToUtc(dtTo.Date.AddDays(1).AddTicks(-1), TimeZoneInfo.CreateCustomTimeZone("PH", TimeSpan.FromHours(8), "PH", "PH"));
+                dtTo = TimeZoneInfo.ConvertTimeToUtc(dtTo.Date.AddDays(1).AddTicks(-1), PhTime);
                 query = query.Where(i => i.UpdatedAt <= dtTo);
                 filename += $"_to_{date_to}";
             }
@@ -66,14 +70,11 @@ namespace CafeMarahuyo.Api.Controllers
             
             filename += ".xlsx";
 
-            var items = await query
-                .OrderBy(i => i.Category!.Name).ThenBy(i => i.Name)
-                .ToListAsync();
+            var items = await query.OrderBy(i => i.CategoryName).ThenBy(i => i.Name).ToListAsync();
 
             using var workbook = new ClosedXML.Excel.XLWorkbook();
             var ws = workbook.Worksheets.Add("Inventory");
             
-            // Headers
             var headers = new[] { "ID", "Name", "Category", "Quantity", "Unit", "Cost Per Unit", "Min Stock Level", "Status", "Earliest Expiration Date", "Description", "Last Updated" };
             for (int i = 0; i < headers.Length; i++)
             {
@@ -82,33 +83,25 @@ namespace CafeMarahuyo.Api.Controllers
                 ws.Cell(1, i + 1).Style.Fill.BackgroundColor = ClosedXML.Excel.XLColor.LightGray;
             }
 
-            // Data
             int row = 2;
             foreach (var item in items)
             {
-                var status = item.Quantity < item.MinStockLevel ? "Low Stock" : "In Stock";
-                var earliestExp = item.Batches.Where(b => b.ExpirationDate.HasValue).OrderBy(b => b.ExpirationDate).FirstOrDefault()?.ExpirationDate;
-                var exp = earliestExp?.ToString("yyyy-MM-dd") ?? "N/A";
-                
                 ws.Cell(row, 1).Value = item.Id;
                 ws.Cell(row, 2).Value = item.Name;
-                ws.Cell(row, 3).Value = item.Category?.Name;
+                ws.Cell(row, 3).Value = item.CategoryName;
                 ws.Cell(row, 4).Value = item.Quantity;
                 ws.Cell(row, 5).Value = item.Unit;
                 ws.Cell(row, 6).Value = item.CostPerUnit;
                 ws.Cell(row, 6).Style.NumberFormat.Format = "₱ #,##0.00";
                 ws.Cell(row, 7).Value = item.MinStockLevel;
-                ws.Cell(row, 8).Value = status;
-                
-                if (status == "Low Stock")
+                ws.Cell(row, 8).Value = item.StockStatus;
+                if (item.StockStatus == "Low Stock")
                 {
                     ws.Cell(row, 8).Style.Font.FontColor = ClosedXML.Excel.XLColor.Red;
                 }
-                
-                ws.Cell(row, 9).Value = exp;
+                ws.Cell(row, 9).Value = item.EarliestExpiration?.ToString("yyyy-MM-dd") ?? "N/A";
                 ws.Cell(row, 10).Value = item.Description;
                 ws.Cell(row, 11).Value = item.UpdatedAt.AddHours(8).ToString("yyyy-MM-dd HH:mm:ss");
-                
                 row++;
             }
 
@@ -116,23 +109,20 @@ namespace CafeMarahuyo.Api.Controllers
 
             using var stream = new System.IO.MemoryStream();
             workbook.SaveAs(stream);
-            var content = stream.ToArray();
 
-            Response.Headers.Add("Content-Disposition", $"attachment; filename={filename}");
-            return File(content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            Response.Headers.Append("Content-Disposition", $"attachment; filename={filename}");
+            return File(stream.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         }
 
+        // VIEW: vw_inventory_items (search, filter, sort and page)
         [HttpGet]
         public async Task<IActionResult> GetInventory([FromQuery] string? search, [FromQuery] string? category, [FromQuery] string? status, [FromQuery] int page = 1, [FromQuery] int limit = 20, [FromQuery] string sort = "name", [FromQuery] string order = "asc")
         {
-            var query = _context.InventoryItems
-                .Include(i => i.Category)
-                .Include(i => i.Batches)
-                .AsQueryable();
+            var query = _context.VwInventoryItems.AsQueryable();
 
             if (!string.IsNullOrEmpty(search))
             {
-                query = query.Where(i => EF.Functions.Like(i.Name, $"%{search}%") || EF.Functions.Like(i.Description!, $"%{search}%"));
+                query = query.Where(i => EF.Functions.ILike(i.Name, $"%{search}%") || EF.Functions.ILike(i.Description!, $"%{search}%"));
             }
 
             if (!string.IsNullOrEmpty(category) && category != "all" && int.TryParse(category, out int catId))
@@ -142,63 +132,32 @@ namespace CafeMarahuyo.Api.Controllers
 
             if (status == "low")
             {
-                query = query.Where(i => i.Quantity < i.MinStockLevel);
+                query = query.Where(i => i.StockStatus == "Low Stock");
             }
             else if (status == "ok")
             {
-                query = query.Where(i => i.Quantity >= i.MinStockLevel);
+                query = query.Where(i => i.StockStatus == "In Stock");
             }
 
             var total = await query.CountAsync();
+            bool desc = order == "desc";
 
             query = sort.ToLower() switch
             {
-                "quantity" => order == "desc" ? query.OrderByDescending(i => i.Quantity) : query.OrderBy(i => i.Quantity),
-                "cost_per_unit" => order == "desc" ? query.OrderByDescending(i => i.CostPerUnit) : query.OrderBy(i => i.CostPerUnit),
-                "updated_at" => order == "desc" ? query.OrderByDescending(i => i.UpdatedAt) : query.OrderBy(i => i.UpdatedAt),
-                "category_name" => order == "desc" ? query.OrderByDescending(i => i.Category!.Name) : query.OrderBy(i => i.Category!.Name),
-                // Expiration date sorting is tricky with batches, we'll fallback to name
-                _ => order == "desc" ? query.OrderByDescending(i => i.Name) : query.OrderBy(i => i.Name)
+                "quantity" => desc ? query.OrderByDescending(i => i.Quantity) : query.OrderBy(i => i.Quantity),
+                "cost_per_unit" => desc ? query.OrderByDescending(i => i.CostPerUnit) : query.OrderBy(i => i.CostPerUnit),
+                "updated_at" => desc ? query.OrderByDescending(i => i.UpdatedAt) : query.OrderBy(i => i.UpdatedAt),
+                "category_name" => desc ? query.OrderByDescending(i => i.CategoryName) : query.OrderBy(i => i.CategoryName),
+                "expiration_date" => desc ? query.OrderByDescending(i => i.EarliestExpiration) : query.OrderBy(i => i.EarliestExpiration),
+                _ => desc ? query.OrderByDescending(i => i.Name) : query.OrderBy(i => i.Name)
             };
 
             var items = await query.Skip((page - 1) * limit).Take(limit).ToListAsync();
-
-            var dtos = items.Select(i => new InventoryItemDto
-            {
-                Id = i.Id,
-                Name = i.Name,
-                CategoryId = i.CategoryId,
-                Quantity = i.Quantity,
-                Unit = i.Unit,
-                CostPerUnit = i.CostPerUnit,
-                MinStockLevel = i.MinStockLevel,
-                ExpirationDate = i.Batches.Where(b => b.ExpirationDate.HasValue).OrderBy(b => b.ExpirationDate).FirstOrDefault()?.ExpirationDate?.ToString("yyyy-MM-dd"),
-                Description = i.Description,
-                CreatedAt = i.CreatedAt,
-                UpdatedAt = i.UpdatedAt,
-                CategoryName = i.Category?.Name ?? "",
-                CategoryIcon = i.Category?.Icon ?? "",
-                Batches = i.Batches.Select(b => new InventoryBatchDto 
-                {
-                    Id = b.Id,
-                    InventoryItemId = b.InventoryItemId,
-                    Quantity = b.Quantity,
-                    ExpirationDate = b.ExpirationDate?.ToString("yyyy-MM-dd")
-                }).ToList()
-            }).ToList();
-
-            // Handle manual sorting for expiration date since it's computed
-            if (sort.ToLower() == "expiration_date")
-            {
-                if (order == "desc")
-                    dtos = dtos.OrderByDescending(d => d.ExpirationDate ?? "9999-12-31").ToList();
-                else
-                    dtos = dtos.OrderBy(d => d.ExpirationDate ?? "9999-12-31").ToList();
-            }
+            var batches = await LoadBatchesAsync(items.Select(i => i.Id).ToList());
 
             return Ok(new InventoryListResponse
             {
-                Items = dtos,
+                Items = items.Select(i => ToDto(i, batches)).ToList(),
                 Pagination = new PaginationDto
                 {
                     Page = page,
@@ -209,41 +168,16 @@ namespace CafeMarahuyo.Api.Controllers
             });
         }
 
+        // VIEW: vw_inventory_items
         [HttpGet("{id}")]
         public async Task<IActionResult> GetItem(int id)
         {
-            var item = await _context.InventoryItems
-                .Include(i => i.Category)
-                .Include(i => i.Batches)
-                .FirstOrDefaultAsync(i => i.Id == id);
-                
-            if (item == null) return NotFound(new { error = "Item not found" });
-
-            return Ok(new InventoryItemDto
-            {
-                Id = item.Id,
-                Name = item.Name,
-                CategoryId = item.CategoryId,
-                Quantity = item.Quantity,
-                Unit = item.Unit,
-                CostPerUnit = item.CostPerUnit,
-                MinStockLevel = item.MinStockLevel,
-                ExpirationDate = item.Batches.Where(b => b.ExpirationDate.HasValue).OrderBy(b => b.ExpirationDate).FirstOrDefault()?.ExpirationDate?.ToString("yyyy-MM-dd"),
-                Description = item.Description,
-                CreatedAt = item.CreatedAt,
-                UpdatedAt = item.UpdatedAt,
-                CategoryName = item.Category?.Name ?? "",
-                CategoryIcon = item.Category?.Icon ?? "",
-                Batches = item.Batches.Select(b => new InventoryBatchDto 
-                {
-                    Id = b.Id,
-                    InventoryItemId = b.InventoryItemId,
-                    Quantity = b.Quantity,
-                    ExpirationDate = b.ExpirationDate?.ToString("yyyy-MM-dd")
-                }).ToList()
-            });
+            var dto = await LoadItemDtoAsync(id);
+            if (dto == null) return NotFound(new { error = "Item not found" });
+            return Ok(dto);
         }
 
+        // SP: sp_add_inventory_item (item + first batch + "Initial stock entry" log)
         [HttpPost]
         [Authorize(Roles = "admin,Inventory Manager")]
         public async Task<IActionResult> CreateItem([FromBody] CreateInventoryItemRequest req)
@@ -253,356 +187,103 @@ namespace CafeMarahuyo.Api.Controllers
                 return BadRequest(new { error = "Name, category, unit, and cost are required" });
             }
 
-            DateTime? expDate = null;
-            if (!string.IsNullOrEmpty(req.ExpirationDate) && DateTime.TryParse(req.ExpirationDate, out var parsedDate))
-            {
-                expDate = parsedDate.ToUniversalTime();
-            }
+            var result = await _context.CallAsync("sp_add_inventory_item",
+                req.Name,
+                req.CategoryId,
+                req.Quantity,
+                req.Unit,
+                req.CostPerUnit,
+                req.MinStockLevel > 0 ? req.MinStockLevel : 5,
+                ParseDate(req.ExpirationDate),
+                req.Description,
+                CurrentUserId());
 
-            if (await _context.InventoryItems.AnyAsync(i => i.Name.ToLower() == req.Name.ToLower()))
-            {
-                return Conflict(new { error = $"An item with the name '{req.Name}' already exists." });
-            }
-
-            using var transaction = await _context.Database.BeginTransactionAsync();
-            try
-            {
-                var item = new InventoryItem
-                {
-                    Name = req.Name,
-                    CategoryId = req.CategoryId,
-                    Quantity = req.Quantity,
-                    Unit = req.Unit,
-                    CostPerUnit = req.CostPerUnit,
-                    MinStockLevel = req.MinStockLevel > 0 ? req.MinStockLevel : 5,
-                    Description = req.Description,
-                    CreatedAt = DateTime.UtcNow,
-                    UpdatedAt = DateTime.UtcNow
-                };
-
-                _context.InventoryItems.Add(item);
-                await _context.SaveChangesAsync();
-                
-                InventoryBatch? batch = null;
-                if (req.Quantity > 0)
-                {
-                    batch = new InventoryBatch
-                    {
-                        InventoryItemId = item.Id,
-                        Quantity = req.Quantity,
-                        ExpirationDate = expDate
-                    };
-                    _context.InventoryBatches.Add(batch);
-                    await _context.SaveChangesAsync();
-                }
-
-                var userId = int.Parse(User.FindFirstValue("id")!);
-                _context.Transactions.Add(new Transaction
-                {
-                    ItemId = item.Id,
-                    BatchId = batch?.Id,
-                    Type = "stock_in",
-                    Quantity = req.Quantity,
-                    PreviousQuantity = 0,
-                    NewQuantity = req.Quantity,
-                    Notes = "Initial stock entry",
-                    PerformedBy = userId,
-                    CreatedAt = DateTime.UtcNow
-                });
-                await _context.SaveChangesAsync();
-                
-                await transaction.CommitAsync();
-
-                await _context.Entry(item).Reference(i => i.Category).LoadAsync();
-                if (batch != null)
-                {
-                    await _context.Entry(item).Collection(i => i.Batches).LoadAsync();
-                }
-
-                return StatusCode(201, new InventoryItemDto
-                {
-                    Id = item.Id,
-                    Name = item.Name,
-                    CategoryId = item.CategoryId,
-                    Quantity = item.Quantity,
-                    Unit = item.Unit,
-                    CostPerUnit = item.CostPerUnit,
-                    MinStockLevel = item.MinStockLevel,
-                    ExpirationDate = item.Batches?.Where(b => b.ExpirationDate.HasValue).OrderBy(b => b.ExpirationDate).FirstOrDefault()?.ExpirationDate?.ToString("yyyy-MM-dd"),
-                    Description = item.Description,
-                    CreatedAt = item.CreatedAt,
-                    UpdatedAt = item.UpdatedAt,
-                    CategoryName = item.Category?.Name ?? "",
-                    CategoryIcon = item.Category?.Icon ?? "",
-                    Batches = item.Batches?.Select(b => new InventoryBatchDto 
-                    {
-                        Id = b.Id,
-                        InventoryItemId = b.InventoryItemId,
-                        Quantity = b.Quantity,
-                        ExpirationDate = b.ExpirationDate?.ToString("yyyy-MM-dd")
-                    }).ToList() ?? new System.Collections.Generic.List<InventoryBatchDto>()
-                });
-            }
-            catch (Exception)
-            {
-                await transaction.RollbackAsync();
-                return StatusCode(500, new { error = "Server error" });
-            }
+            var newId = (int)result["p_item_id"]!;
+            return StatusCode(201, await LoadItemDtoAsync(newId));
         }
 
+        // SP: sp_update_inventory_item (null = keep the current value)
         [HttpPut("{id}")]
         [Authorize(Roles = "admin,Inventory Manager")]
         public async Task<IActionResult> UpdateItem(int id, [FromBody] UpdateInventoryItemRequest req)
         {
-            var item = await _context.InventoryItems.Include(i => i.Category).Include(i => i.Batches).FirstOrDefaultAsync(i => i.Id == id);
-            if (item == null) return NotFound(new { error = "Item not found" });
+            await _context.CallAsync("sp_update_inventory_item",
+                id, req.Name, req.CategoryId, req.Unit, req.CostPerUnit, req.MinStockLevel, req.Description);
 
-            if (req.Name != null) item.Name = req.Name;
-            if (req.CategoryId.HasValue) item.CategoryId = req.CategoryId.Value;
-            if (req.Unit != null) item.Unit = req.Unit;
-            if (req.CostPerUnit.HasValue) item.CostPerUnit = req.CostPerUnit.Value;
-            if (req.MinStockLevel.HasValue) item.MinStockLevel = req.MinStockLevel.Value;
-            if (req.Description != null) item.Description = req.Description;
+            return Ok(await LoadItemDtoAsync(id));
+        }
 
-            // Note: Expiration date is no longer updated directly on the item here,
-            // as it belongs to batches. Modifying existing batches would require a specific batch endpoint.
+        // SP: sp_delete_inventory_item (batches and logs are removed by ON DELETE CASCADE)
+        [HttpDelete("{id}")]
+        [Authorize(Roles = "admin,Inventory Manager")]
+        public async Task<IActionResult> DeleteItem(int id)
+        {
+            await _context.CallAsync("sp_delete_inventory_item", id);
+            return Ok(new { message = "Item deleted successfully" });
+        }
 
-            item.UpdatedAt = DateTime.UtcNow;
+        // SP: sp_stock_in (adds to the batch with the same expiration date, or creates a new batch)
+        [HttpPost("{id}/stock-in")]
+        public async Task<IActionResult> StockIn(int id, [FromBody] StockAdjustmentRequest req)
+        {
+            await _context.CallAsync("sp_stock_in", id, req.Quantity, ParseDate(req.ExpirationDate), req.Notes, CurrentUserId());
+            return Ok(await LoadItemDtoAsync(id));
+        }
 
-            await _context.SaveChangesAsync();
+        // SP: sp_stock_out (FIFO: earliest expiration first)
+        [HttpPost("{id}/stock-out")]
+        public async Task<IActionResult> StockOut(int id, [FromBody] StockAdjustmentRequest req)
+        {
+            await _context.CallAsync("sp_stock_out", id, req.Quantity, req.Notes, CurrentUserId());
+            return Ok(await LoadItemDtoAsync(id));
+        }
 
-            await _context.Entry(item).Reference(i => i.Category).LoadAsync();
+        // ---------------- helpers ----------------
 
-            return Ok(new InventoryItemDto
-            {
-                Id = item.Id,
-                Name = item.Name,
-                CategoryId = item.CategoryId,
-                Quantity = item.Quantity,
-                Unit = item.Unit,
-                CostPerUnit = item.CostPerUnit,
-                MinStockLevel = item.MinStockLevel,
-                ExpirationDate = item.Batches.Where(b => b.ExpirationDate.HasValue).OrderBy(b => b.ExpirationDate).FirstOrDefault()?.ExpirationDate?.ToString("yyyy-MM-dd"),
-                Description = item.Description,
-                CreatedAt = item.CreatedAt,
-                UpdatedAt = item.UpdatedAt,
-                CategoryName = item.Category?.Name ?? "",
-                CategoryIcon = item.Category?.Icon ?? "",
-                Batches = item.Batches.Select(b => new InventoryBatchDto 
+        private int CurrentUserId() => int.Parse(User.FindFirstValue("id")!);
+
+        private static DateOnly? ParseDate(string? value) =>
+            !string.IsNullOrEmpty(value) && DateTime.TryParse(value, out var date) ? DateOnly.FromDateTime(date) : null;
+
+        private async Task<Dictionary<int, List<InventoryBatch>>> LoadBatchesAsync(List<int> itemIds)
+        {
+            var batches = await _context.InventoryBatches
+                .Where(b => itemIds.Contains(b.InventoryItemId))
+                .OrderBy(b => b.Id)
+                .ToListAsync();
+            return batches.GroupBy(b => b.InventoryItemId).ToDictionary(g => g.Key, g => g.ToList());
+        }
+
+        private async Task<InventoryItemDto?> LoadItemDtoAsync(int id)
+        {
+            var item = await _context.VwInventoryItems.FirstOrDefaultAsync(i => i.Id == id);
+            if (item == null) return null;
+            return ToDto(item, await LoadBatchesAsync(new List<int> { id }));
+        }
+
+        private static InventoryItemDto ToDto(VwInventoryItem i, Dictionary<int, List<InventoryBatch>> batches) => new()
+        {
+            Id = i.Id,
+            Name = i.Name,
+            CategoryId = i.CategoryId,
+            Quantity = i.Quantity,
+            Unit = i.Unit,
+            CostPerUnit = i.CostPerUnit,
+            MinStockLevel = i.MinStockLevel,
+            ExpirationDate = i.EarliestExpiration?.ToString("yyyy-MM-dd"),
+            Description = i.Description,
+            CreatedAt = i.CreatedAt,
+            UpdatedAt = i.UpdatedAt,
+            CategoryName = i.CategoryName,
+            CategoryIcon = i.CategoryIcon ?? "",
+            Batches = (batches.TryGetValue(i.Id, out var list) ? list : new List<InventoryBatch>())
+                .Select(b => new InventoryBatchDto
                 {
                     Id = b.Id,
                     InventoryItemId = b.InventoryItemId,
                     Quantity = b.Quantity,
                     ExpirationDate = b.ExpirationDate?.ToString("yyyy-MM-dd")
                 }).ToList()
-            });
-        }
-
-        [HttpDelete("{id}")]
-        [Authorize(Roles = "admin,Inventory Manager")]
-        public async Task<IActionResult> DeleteItem(int id)
-        {
-            var item = await _context.InventoryItems.FirstOrDefaultAsync(i => i.Id == id);
-            if (item == null) return NotFound(new { error = "Item not found" });
-
-            _context.InventoryItems.Remove(item);
-            await _context.SaveChangesAsync();
-
-            return Ok(new { message = "Item deleted successfully" });
-        }
-
-        [HttpPost("{id}/stock-in")]
-        public async Task<IActionResult> StockIn(int id, [FromBody] StockAdjustmentRequest req)
-        {
-            if (req.Quantity <= 0) return BadRequest(new { error = "Valid whole number quantity is required" });
-
-            var item = await _context.InventoryItems.Include(i => i.Category).Include(i => i.Batches).FirstOrDefaultAsync(i => i.Id == id);
-            if (item == null) return NotFound(new { error = "Item not found" });
-
-            var userId = int.Parse(User.FindFirstValue("id")!);
-            var previousQty = item.Quantity;
-            var newQty = previousQty + req.Quantity;
-
-            using var transaction = await _context.Database.BeginTransactionAsync();
-            try
-            {
-                item.Quantity = newQty;
-                item.UpdatedAt = DateTime.UtcNow;
-                
-                DateTime? expDate = null;
-                if (!string.IsNullOrEmpty(req.ExpirationDate) && DateTime.TryParse(req.ExpirationDate, out var pDate))
-                {
-                    expDate = pDate.ToUniversalTime().Date;
-                }
-
-                // Check if a batch with this EXACT expiration date already exists
-                var batch = item.Batches.FirstOrDefault(b => 
-                    (b.ExpirationDate.HasValue && expDate.HasValue && b.ExpirationDate.Value.Date == expDate.Value) || 
-                    (!b.ExpirationDate.HasValue && !expDate.HasValue));
-                
-                if (batch != null)
-                {
-                    batch.Quantity += req.Quantity;
-                    batch.UpdatedAt = DateTime.UtcNow;
-                }
-                else
-                {
-                    batch = new InventoryBatch
-                    {
-                        InventoryItemId = id,
-                        Quantity = req.Quantity,
-                        ExpirationDate = expDate
-                    };
-                    _context.InventoryBatches.Add(batch);
-                }
-
-                await _context.SaveChangesAsync();
-
-                _context.Transactions.Add(new Transaction
-                {
-                    ItemId = id,
-                    BatchId = batch.Id,
-                    Type = "stock_in",
-                    Quantity = req.Quantity,
-                    PreviousQuantity = previousQty,
-                    NewQuantity = newQty,
-                    Notes = req.Notes ?? "",
-                    PerformedBy = userId,
-                    CreatedAt = DateTime.UtcNow
-                });
-
-                await _context.SaveChangesAsync();
-                await transaction.CommitAsync();
-
-                return Ok(new InventoryItemDto
-                {
-                    Id = item.Id,
-                    Name = item.Name,
-                    CategoryId = item.CategoryId,
-                    Quantity = item.Quantity,
-                    Unit = item.Unit,
-                    CostPerUnit = item.CostPerUnit,
-                    MinStockLevel = item.MinStockLevel,
-                    ExpirationDate = item.Batches.Where(b => b.ExpirationDate.HasValue).OrderBy(b => b.ExpirationDate).FirstOrDefault()?.ExpirationDate?.ToString("yyyy-MM-dd"),
-                    Description = item.Description,
-                    CreatedAt = item.CreatedAt,
-                    UpdatedAt = item.UpdatedAt,
-                    CategoryName = item.Category?.Name ?? "",
-                    CategoryIcon = item.Category?.Icon ?? "",
-                    Batches = item.Batches.Select(b => new InventoryBatchDto 
-                    {
-                        Id = b.Id,
-                        InventoryItemId = b.InventoryItemId,
-                        Quantity = b.Quantity,
-                        ExpirationDate = b.ExpirationDate?.ToString("yyyy-MM-dd")
-                    }).ToList()
-                });
-            }
-            catch (Exception)
-            {
-                await transaction.RollbackAsync();
-                return StatusCode(500, new { error = "Server error" });
-            }
-        }
-
-        [HttpPost("{id}/stock-out")]
-        public async Task<IActionResult> StockOut(int id, [FromBody] StockAdjustmentRequest req)
-        {
-            if (req.Quantity <= 0) return BadRequest(new { error = "Valid whole number quantity is required" });
-
-            var item = await _context.InventoryItems.Include(i => i.Category).Include(i => i.Batches).FirstOrDefaultAsync(i => i.Id == id);
-            if (item == null) return NotFound(new { error = "Item not found" });
-
-            if (req.Quantity > item.Quantity) return BadRequest(new { error = "Insufficient stock" });
-
-            var userId = int.Parse(User.FindFirstValue("id")!);
-            var previousQty = item.Quantity;
-            var newQty = previousQty - req.Quantity;
-
-            using var transaction = await _context.Database.BeginTransactionAsync();
-            try
-            {
-                item.Quantity = newQty;
-                item.UpdatedAt = DateTime.UtcNow;
-
-                int remainingToDeduct = req.Quantity;
-                
-                // Sort batches: Earliest expiring first. Null expirations go last.
-                var orderedBatches = item.Batches
-                    .OrderBy(b => b.ExpirationDate.HasValue ? 0 : 1)
-                    .ThenBy(b => b.ExpirationDate)
-                    .ToList();
-
-                foreach (var batch in orderedBatches)
-                {
-                    if (remainingToDeduct <= 0) break;
-
-                    if (batch.Quantity > 0)
-                    {
-                        int deductAmt = Math.Min(batch.Quantity, remainingToDeduct);
-                        batch.Quantity -= deductAmt;
-                        batch.UpdatedAt = DateTime.UtcNow;
-                        remainingToDeduct -= deductAmt;
-                        
-                        // We could log a transaction PER BATCH if we wanted, but to keep it simple,
-                        // we'll log one master transaction, or log multiple if we really need to track.
-                        // Let's log one transaction but we can't easily link it to multiple BatchIds.
-                        // For now, we'll link it to the PRIMARY batch we deducted from (the first one).
-                    }
-                }
-
-                await _context.SaveChangesAsync();
-
-                _context.Transactions.Add(new Transaction
-                {
-                    ItemId = id,
-                    Type = "stock_out",
-                    Quantity = req.Quantity,
-                    PreviousQuantity = previousQty,
-                    NewQuantity = newQty,
-                    Notes = req.Notes ?? "FIFO Deduction",
-                    PerformedBy = userId,
-                    CreatedAt = DateTime.UtcNow
-                });
-
-                await _context.SaveChangesAsync();
-                
-                // Clean up empty batches
-                var emptyBatches = item.Batches.Where(b => b.Quantity == 0).ToList();
-                _context.InventoryBatches.RemoveRange(emptyBatches);
-                await _context.SaveChangesAsync();
-
-                await transaction.CommitAsync();
-
-                return Ok(new InventoryItemDto
-                {
-                    Id = item.Id,
-                    Name = item.Name,
-                    CategoryId = item.CategoryId,
-                    Quantity = item.Quantity,
-                    Unit = item.Unit,
-                    CostPerUnit = item.CostPerUnit,
-                    MinStockLevel = item.MinStockLevel,
-                    ExpirationDate = item.Batches.Where(b => b.Quantity > 0 && b.ExpirationDate.HasValue).OrderBy(b => b.ExpirationDate).FirstOrDefault()?.ExpirationDate?.ToString("yyyy-MM-dd"),
-                    Description = item.Description,
-                    CreatedAt = item.CreatedAt,
-                    UpdatedAt = item.UpdatedAt,
-                    CategoryName = item.Category?.Name ?? "",
-                    CategoryIcon = item.Category?.Icon ?? "",
-                    Batches = item.Batches.Where(b => b.Quantity > 0).Select(b => new InventoryBatchDto 
-                    {
-                        Id = b.Id,
-                        InventoryItemId = b.InventoryItemId,
-                        Quantity = b.Quantity,
-                        ExpirationDate = b.ExpirationDate?.ToString("yyyy-MM-dd")
-                    }).ToList()
-                });
-            }
-            catch (Exception)
-            {
-                await transaction.RollbackAsync();
-                return StatusCode(500, new { error = "Server error" });
-            }
-        }
+        };
     }
 }
