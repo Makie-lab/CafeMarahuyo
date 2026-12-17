@@ -17,7 +17,7 @@ namespace CafeMarahuyo.Api.Controllers
     /// <summary>
     /// POS terminal, order history and menu management.
     /// Reads use views (vw_available_products, vw_active_promos, vw_order_summary, vw_order_lines,
-    /// vw_daily_sales, vw_product_recipes); every change calls a stored procedure (sp_...).
+    /// vw_daily_sales, vw_product_recipes); every change calls a stored procedure (usp_...).
     /// </summary>
     [ApiController]
     [Route("api/orders")]
