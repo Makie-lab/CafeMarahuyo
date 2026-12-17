@@ -129,7 +129,7 @@ namespace CafeMarahuyo.Api.Controllers
         // 2. CHECKOUT & HISTORY
         // ==========================================
 
-        // SPs: sp_create_order -> sp_add_order_item (per item) -> sp_finalize_order -> sp_deduct_stock_for_order
+        // SPs: usp_create_order -> usp_add_order_item (per item) -> usp_finalize_order -> usp_deduct_stock_for_order
         [HttpPost("checkout")]
         public async Task<IActionResult> Checkout([FromBody] CreateOrderRequest req)
         {
@@ -144,21 +144,23 @@ namespace CafeMarahuyo.Api.Controllers
             string orderNumber;
 
             // All four stored procedures run in ONE database transaction.
-            // If any of them raises an error, nothing is saved (the transaction is rolled back).
+            // If any of them THROWs an error, nothing is saved (the transaction is rolled back).
             await using (var transaction = await _context.Database.BeginTransactionAsync())
             {
-                var created = await _context.CallAsync("sp_create_order", req.OrderType, req.PaymentMode, CurrentDisplayName());
+                var created = await _context.CallAsync("usp_create_order", req.OrderType, req.PaymentMode, CurrentDisplayName());
                 orderId = (int)created["p_order_id"]!;
                 orderNumber = (string)created["p_order_number"]!;
 
                 foreach (var item in req.Items)
                 {
-                    var addOnIds = (item.AddOns ?? new List<CreateOrderItemAddOnRequest>()).Select(a => a.AddOnId).ToArray();
-                    await _context.CallAsync("sp_add_order_item", orderId, item.ProductId, item.Quantity,
+                    // Only the add-on ids are sent, as a comma-separated list such as "7,2".
+                    // The procedure reads the prices from the add_ons table.
+                    var addOnIds = string.Join(",", (item.AddOns ?? new List<CreateOrderItemAddOnRequest>()).Select(a => a.AddOnId));
+                    await _context.CallAsync("usp_add_order_item", orderId, item.ProductId, item.Quantity,
                         item.Size, item.Temperature, item.IceLevel, item.SugarLevel, addOnIds);
                 }
 
-                await _context.CallAsync("sp_finalize_order", orderId, req.DiscountType, req.DiscountValue,
+                await _context.CallAsync("usp_finalize_order", orderId, req.DiscountType, req.DiscountValue,
                     req.PromoCode, req.AmountTendered, useXendit ? null : manualReference);
 
                 await _inventoryManager.DeductStockForOrderAsync(orderId, userId);
@@ -211,7 +213,7 @@ namespace CafeMarahuyo.Api.Controllers
                 var invoiceId = responseData.GetProperty("id").GetString();
                 var invoiceUrl = responseData.GetProperty("invoice_url").GetString();
 
-                await _context.CallAsync("sp_set_payment_reference", orderId, invoiceId);
+                await _context.CallAsync("usp_set_payment_reference", orderId, invoiceId);
 
                 return StatusCode(201, new 
                 { 
@@ -325,7 +327,7 @@ namespace CafeMarahuyo.Api.Controllers
             {
                 Period = period,
                 TotalRevenue = await days.SumAsync(d => (decimal?)d.TotalRevenue) ?? 0,
-                TotalOrders = (int)(await days.SumAsync(d => (long?)d.TotalOrders) ?? 0)
+                TotalOrders = await days.SumAsync(d => (int?)d.TotalOrders) ?? 0
             });
         }
 
@@ -335,10 +337,10 @@ namespace CafeMarahuyo.Api.Controllers
 
             if (!string.IsNullOrEmpty(search))
             {
-                var pattern = $"%{search}%";
-                query = query.Where(o => EF.Functions.ILike(o.OrderNumber, pattern) ||
-                                         EF.Functions.ILike(o.CashierName, pattern) ||
-                                         EF.Functions.ILike(o.ItemsText, pattern));
+                // LIKE '%search%' (case-insensitive with SQL Server's default collation)
+                query = query.Where(o => o.OrderNumber.Contains(search) ||
+                                         o.CashierName.Contains(search) ||
+                                         o.ItemsText.Contains(search));
             }
             if (!string.IsNullOrEmpty(dateFrom) && DateTime.TryParse(dateFrom, out DateTime from))
             {
@@ -438,50 +440,50 @@ namespace CafeMarahuyo.Api.Controllers
             return Ok(result);
         }
 
-        // SP: sp_add_product_ingredient
+        // SP: usp_add_product_ingredient
         [HttpPost("products/{productId}/ingredients")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> AddProductIngredient(int productId, [FromBody] CreateProductIngredientRequest req)
         {
-            await _context.CallAsync("sp_add_product_ingredient", productId, req.InventoryItemId, req.QuantityRequired);
+            await _context.CallAsync("usp_add_product_ingredient", productId, req.InventoryItemId, req.QuantityRequired);
             return Ok(new { message = "Ingredient added to recipe" });
         }
 
-        // SP: sp_remove_product_ingredient
+        // SP: usp_remove_product_ingredient
         [HttpDelete("products/{productId}/ingredients/{ingredientId}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> RemoveProductIngredient(int productId, int ingredientId)
         {
-            await _context.CallAsync("sp_remove_product_ingredient", productId, ingredientId);
+            await _context.CallAsync("usp_remove_product_ingredient", productId, ingredientId);
             return Ok(new { message = "Ingredient removed from recipe" });
         }
 
-        // SP: sp_add_product (also writes the "Add" archive entry)
+        // SP: usp_add_product (also writes the "Add" archive entry)
         [HttpPost("products")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> AddProduct([FromBody] CreateProductRequest req)
         {
-            var result = await _context.CallAsync("sp_add_product",
+            var result = await _context.CallAsync("usp_add_product",
                 req.Name, req.CategoryName, req.Price, req.ImageUrl, req.Description, CurrentDisplayName());
             return Ok(new { message = "Product added successfully", id = (int)result["p_product_id"]! });
         }
 
-        // SP: sp_update_product (also writes the "Edit" archive entry)
+        // SP: usp_update_product (also writes the "Edit" archive entry)
         [HttpPut("products/{id}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> UpdateProduct(int id, [FromBody] UpdateProductRequest req)
         {
-            await _context.CallAsync("sp_update_product",
+            await _context.CallAsync("usp_update_product",
                 id, req.Name, req.CategoryName, req.Price, req.IsAvailable, req.Description, req.ImageUrl, CurrentDisplayName());
             return Ok(new { message = "Product updated" });
         }
 
-        // SP: sp_remove_product (soft delete + "Remove" archive entry)
+        // SP: usp_remove_product (soft delete + "Remove" archive entry)
         [HttpDelete("products/{id}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> RemoveProduct(int id)
         {
-            await _context.CallAsync("sp_remove_product", id, CurrentDisplayName());
+            await _context.CallAsync("usp_remove_product", id, CurrentDisplayName());
             return Ok(new { message = "Product removed" });
         }
 
@@ -492,21 +494,21 @@ namespace CafeMarahuyo.Api.Controllers
             return Ok(await _context.SizeModifiers.OrderBy(s => s.SortOrder).ToListAsync());
         }
 
-        // SP: sp_update_size_price
+        // SP: usp_update_size_price
         [HttpPut("size-modifiers/{id}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> UpdateSizeModifier(int id, [FromBody] UpdateSizeModifierRequest req)
         {
-            await _context.CallAsync("sp_update_size_price", id, req.PriceModifier);
+            await _context.CallAsync("usp_update_size_price", id, req.PriceModifier);
             return Ok(new { message = "Size price updated" });
         }
 
-        // SP: sp_toggle_size_modifier
+        // SP: usp_toggle_size_modifier
         [HttpPatch("size-modifiers/{id}/toggle")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> ToggleSizeModifier(int id)
         {
-            await _context.CallAsync("sp_toggle_size_modifier", id);
+            await _context.CallAsync("usp_toggle_size_modifier", id);
             return Ok(new { message = "Size visibility toggled" });
         }
 
@@ -517,49 +519,49 @@ namespace CafeMarahuyo.Api.Controllers
             return Ok(await _context.AddOns.OrderBy(a => a.Category).ThenBy(a => a.SortOrder).ToListAsync());
         }
 
-        // SP: sp_add_addon
+        // SP: usp_add_addon
         [HttpPost("addons")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> CreateAddOn([FromBody] CreateAddOnRequest req)
         {
-            var result = await _context.CallAsync("sp_add_addon", req.Category, req.Name, req.Price);
+            var result = await _context.CallAsync("usp_add_addon", req.Category, req.Name, req.Price);
             var newId = (int)result["p_addon_id"]!;
             return Ok(await _context.AddOns.FirstAsync(a => a.Id == newId));
         }
 
-        // SP: sp_update_addon
+        // SP: usp_update_addon
         [HttpPut("addons/{id}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> UpdateAddOn(int id, [FromBody] UpdateAddOnRequest req)
         {
-            await _context.CallAsync("sp_update_addon", id, req.Category, req.Name, req.Price);
+            await _context.CallAsync("usp_update_addon", id, req.Category, req.Name, req.Price);
             return Ok(new { message = "Add-on updated" });
         }
 
-        // SP: sp_toggle_addon
+        // SP: usp_toggle_addon
         [HttpPatch("addons/{id}/toggle")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> ToggleAddOn(int id)
         {
-            await _context.CallAsync("sp_toggle_addon", id);
+            await _context.CallAsync("usp_toggle_addon", id);
             return Ok(new { message = "Add-on toggled" });
         }
 
-        // SP: sp_delete_addon
+        // SP: usp_delete_addon
         [HttpDelete("addons/{id}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> DeleteAddOn(int id)
         {
-            await _context.CallAsync("sp_delete_addon", id);
+            await _context.CallAsync("usp_delete_addon", id);
             return Ok(new { message = "Add-on deleted" });
         }
 
-        // SP: sp_update_pos_settings (UPSERT of tax_rate and receipt_footer)
+        // SP: usp_update_pos_settings (UPSERT of tax_rate and receipt_footer)
         [HttpPut("settings")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> UpdateSettings([FromBody] UpdatePosSettingsRequest req)
         {
-            await _context.CallAsync("sp_update_pos_settings", req.TaxRate, req.ReceiptFooter);
+            await _context.CallAsync("usp_update_pos_settings", req.TaxRate, req.ReceiptFooter);
             return Ok(new { message = "Settings updated" });
         }
 
@@ -583,7 +585,7 @@ namespace CafeMarahuyo.Api.Controllers
         // 4. WEBHOOKS
         // ==========================================
 
-        // SP: sp_update_payment_status
+        // SP: usp_update_payment_status
         [HttpPost("xendit-webhook")]
         [AllowAnonymous]
         public async Task<IActionResult> XenditWebhook([FromBody] JsonElement payload)
@@ -596,7 +598,7 @@ namespace CafeMarahuyo.Api.Controllers
 
                 if (string.IsNullOrEmpty(externalId)) return BadRequest();
 
-                await _context.CallAsync("sp_update_payment_status", externalId, status);
+                await _context.CallAsync("usp_update_payment_status", externalId, status);
                 return Ok();
             }
             catch (Exception ex)

@@ -16,7 +16,7 @@ namespace CafeMarahuyo.Api.Controllers
     /// <summary>
     /// Inventory items and stock movement.
     /// Reads use the view vw_inventory_items; every change calls a stored procedure:
-    /// sp_add_inventory_item, sp_update_inventory_item, sp_delete_inventory_item, sp_stock_in, sp_stock_out.
+    /// usp_add_inventory_item, usp_update_inventory_item, usp_delete_inventory_item, usp_stock_in, usp_stock_out.
     /// </summary>
     [ApiController]
     [Route("api/inventory")]
@@ -122,7 +122,8 @@ namespace CafeMarahuyo.Api.Controllers
 
             if (!string.IsNullOrEmpty(search))
             {
-                query = query.Where(i => EF.Functions.ILike(i.Name, $"%{search}%") || EF.Functions.ILike(i.Description!, $"%{search}%"));
+                // LIKE '%search%'. SQL Server's default collation is case-insensitive, so "arabica" finds "Arabica".
+                query = query.Where(i => i.Name.Contains(search) || (i.Description != null && i.Description.Contains(search)));
             }
 
             if (!string.IsNullOrEmpty(category) && category != "all" && int.TryParse(category, out int catId))
@@ -148,7 +149,11 @@ namespace CafeMarahuyo.Api.Controllers
                 "cost_per_unit" => desc ? query.OrderByDescending(i => i.CostPerUnit) : query.OrderBy(i => i.CostPerUnit),
                 "updated_at" => desc ? query.OrderByDescending(i => i.UpdatedAt) : query.OrderBy(i => i.UpdatedAt),
                 "category_name" => desc ? query.OrderByDescending(i => i.CategoryName) : query.OrderBy(i => i.CategoryName),
-                "expiration_date" => desc ? query.OrderByDescending(i => i.EarliestExpiration) : query.OrderBy(i => i.EarliestExpiration),
+                // SQL Server sorts empty (NULL) dates first, so items that never expire are moved
+                // to the end of an ascending list (soonest to expire first) and to the start of a descending one.
+                "expiration_date" => desc
+                    ? query.OrderByDescending(i => i.EarliestExpiration == null).ThenByDescending(i => i.EarliestExpiration)
+                    : query.OrderBy(i => i.EarliestExpiration == null).ThenBy(i => i.EarliestExpiration),
                 _ => desc ? query.OrderByDescending(i => i.Name) : query.OrderBy(i => i.Name)
             };
 
@@ -177,7 +182,7 @@ namespace CafeMarahuyo.Api.Controllers
             return Ok(dto);
         }
 
-        // SP: sp_add_inventory_item (item + first batch + "Initial stock entry" log)
+        // SP: usp_add_inventory_item (item + first batch + "Initial stock entry" log)
         [HttpPost]
         [Authorize(Roles = "admin,Inventory Manager")]
         public async Task<IActionResult> CreateItem([FromBody] CreateInventoryItemRequest req)
@@ -187,7 +192,7 @@ namespace CafeMarahuyo.Api.Controllers
                 return BadRequest(new { error = "Name, category, unit, and cost are required" });
             }
 
-            var result = await _context.CallAsync("sp_add_inventory_item",
+            var result = await _context.CallAsync("usp_add_inventory_item",
                 req.Name,
                 req.CategoryId,
                 req.Quantity,
@@ -202,39 +207,39 @@ namespace CafeMarahuyo.Api.Controllers
             return StatusCode(201, await LoadItemDtoAsync(newId));
         }
 
-        // SP: sp_update_inventory_item (null = keep the current value)
+        // SP: usp_update_inventory_item (null = keep the current value)
         [HttpPut("{id}")]
         [Authorize(Roles = "admin,Inventory Manager")]
         public async Task<IActionResult> UpdateItem(int id, [FromBody] UpdateInventoryItemRequest req)
         {
-            await _context.CallAsync("sp_update_inventory_item",
+            await _context.CallAsync("usp_update_inventory_item",
                 id, req.Name, req.CategoryId, req.Unit, req.CostPerUnit, req.MinStockLevel, req.Description);
 
             return Ok(await LoadItemDtoAsync(id));
         }
 
-        // SP: sp_delete_inventory_item (batches and logs are removed by ON DELETE CASCADE)
+        // SP: usp_delete_inventory_item (deletes the item's logs; its batches go by ON DELETE CASCADE)
         [HttpDelete("{id}")]
         [Authorize(Roles = "admin,Inventory Manager")]
         public async Task<IActionResult> DeleteItem(int id)
         {
-            await _context.CallAsync("sp_delete_inventory_item", id);
+            await _context.CallAsync("usp_delete_inventory_item", id);
             return Ok(new { message = "Item deleted successfully" });
         }
 
-        // SP: sp_stock_in (adds to the batch with the same expiration date, or creates a new batch)
+        // SP: usp_stock_in (adds to the batch with the same expiration date, or creates a new batch)
         [HttpPost("{id}/stock-in")]
         public async Task<IActionResult> StockIn(int id, [FromBody] StockAdjustmentRequest req)
         {
-            await _context.CallAsync("sp_stock_in", id, req.Quantity, ParseDate(req.ExpirationDate), req.Notes, CurrentUserId());
+            await _context.CallAsync("usp_stock_in", id, req.Quantity, ParseDate(req.ExpirationDate), req.Notes, CurrentUserId());
             return Ok(await LoadItemDtoAsync(id));
         }
 
-        // SP: sp_stock_out (FIFO: earliest expiration first)
+        // SP: usp_stock_out (FIFO: earliest expiration first)
         [HttpPost("{id}/stock-out")]
         public async Task<IActionResult> StockOut(int id, [FromBody] StockAdjustmentRequest req)
         {
-            await _context.CallAsync("sp_stock_out", id, req.Quantity, req.Notes, CurrentUserId());
+            await _context.CallAsync("usp_stock_out", id, req.Quantity, req.Notes, CurrentUserId());
             return Ok(await LoadItemDtoAsync(id));
         }
 

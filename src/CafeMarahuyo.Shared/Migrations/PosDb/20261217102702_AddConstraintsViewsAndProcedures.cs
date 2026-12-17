@@ -10,6 +10,7 @@ namespace CafeMarahuyo.Shared.Migrations.PosDb
     ///   01_constraints.sql        DEFAULT, CHECK, UNIQUE and FOREIGN KEY constraints
     ///   02_views.sql              13 views used for lists, reports and dashboards
     ///   03_stored_procedures.sql  25 stored procedures used for every insert, update and delete
+    /// EF Core splits each file into batches at the GO lines and runs them in order.
     /// It lives in the POS context because Program.cs migrates the inventory context first,
     /// so all tables of both modules already exist when this migration runs.
     /// </summary>

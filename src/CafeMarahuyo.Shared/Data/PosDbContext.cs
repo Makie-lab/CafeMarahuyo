@@ -29,6 +29,12 @@ namespace CafeMarahuyo.Shared.Data
         public DbSet<VwOrderSummary> VwOrderSummary { get; set; } = null!;
         public DbSet<VwDailySales> VwDailySales { get; set; } = null!;
 
+        protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+        {
+            // Money and amounts are decimal(10,2): up to 99,999,999.99 with 2 decimal places.
+            configurationBuilder.Properties<decimal>().HaveColumnType("decimal(10,2)");
+        }
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             // Views (no primary key, read-only)
@@ -39,7 +45,7 @@ namespace CafeMarahuyo.Shared.Data
             modelBuilder.Entity<VwOrderSummary>().HasNoKey().ToView("vw_order_summary");
             modelBuilder.Entity<VwDailySales>().HasNoKey().ToView("vw_daily_sales");
 
-            // Configure Date converter for SQLite (which doesn't support DateTime natively in some contexts)
+            // Dates are saved in UTC. SQL Server's datetime2 has no time zone, so mark them as UTC when they are read.
             var dateTimeConverter = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime>(
                 v => v.ToUniversalTime(),
                 v => DateTime.SpecifyKind(v, DateTimeKind.Utc));

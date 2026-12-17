@@ -34,18 +34,22 @@ namespace CafeMarahuyo.Shared.Entities
         [Column("subtotal", TypeName = "decimal(10,2)")]
         public decimal Subtotal { get; set; }
 
+        [MaxLength(50)]
         [Column("size")]
         public string? Size { get; set; } // "Small", "Medium", "Large"
 
         [Column("size_modifier_price", TypeName = "decimal(10,2)")]
         public decimal SizeModifierPrice { get; set; }
 
+        [MaxLength(20)]
         [Column("temperature")]
         public string? Temperature { get; set; } // "Hot", "Iced"
 
+        [MaxLength(30)]
         [Column("ice_level")]
         public string? IceLevel { get; set; } // "No Ice", "Less Ice", "Regular Ice", "Extra Ice"
 
+        [MaxLength(30)]
         [Column("sugar_level")]
         public string? SugarLevel { get; set; } // "No Sugar", "Less Sugar", "Regular", "Extra Sugar"
 

@@ -33,12 +33,12 @@ namespace CafeMarahuyo.Api.Controllers
 
             return Ok(new DashboardSummaryResponse
             {
-                TotalItems = (int)s.TotalItems,
-                LowStockCount = (int)s.LowStockCount,
+                TotalItems = s.TotalItems,
+                LowStockCount = s.LowStockCount,
                 TotalValue = s.TotalValue,
-                TodayStockIn = (int)s.TodayStockIn,
-                TodayStockOut = (int)s.TodayStockOut,
-                TodayTransactions = (int)s.TodayTransactions
+                TodayStockIn = s.TodayStockIn,
+                TodayStockOut = s.TodayStockOut,
+                TodayTransactions = s.TodayTransactions
             });
         }
 
@@ -84,8 +84,8 @@ namespace CafeMarahuyo.Api.Controllers
             for (var date = firstDay; date <= today; date = date.AddDays(1))
             {
                 response.Labels.Add(date.ToString("ddd"));
-                response.StockInData.Add(days.TryGetValue(date, out var d) ? (int)d.StockIn : 0);
-                response.StockOutData.Add(days.TryGetValue(date, out var o) ? (int)o.StockOut : 0);
+                response.StockInData.Add(days.TryGetValue(date, out var d) ? d.StockIn : 0);
+                response.StockOutData.Add(days.TryGetValue(date, out var o) ? o.StockOut : 0);
             }
 
             return Ok(response);
@@ -103,7 +103,7 @@ namespace CafeMarahuyo.Api.Controllers
             {
                 Labels = grouped.Select(g => g.CategoryName).ToList(),
                 Values = grouped.Select(g => g.TotalValue).ToList(),
-                Counts = grouped.Select(g => (int)g.ItemCount).ToList(),
+                Counts = grouped.Select(g => g.ItemCount).ToList(),
                 Icons = grouped.Select(g => g.Icon).ToList()
             });
         }

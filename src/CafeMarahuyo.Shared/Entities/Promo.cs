@@ -17,6 +17,7 @@ namespace CafeMarahuyo.Shared.Entities
         public string Code { get; set; } = string.Empty;
 
         [Required]
+        [MaxLength(20)]
         [Column("discount_type")] // e.g., "percentage", "fixed"
         public string DiscountType { get; set; } = string.Empty;
 

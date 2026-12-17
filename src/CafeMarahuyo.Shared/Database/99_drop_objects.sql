@@ -1,100 +1,71 @@
 -- =====================================================================
---  CAFE MARAHUYO  |  99_drop_objects.sql
+--  CAFE MARAHUYO  |  99_drop_objects.sql   (Microsoft SQL Server, T-SQL)
 --  Undo script used by the Down() step of migration "AddConstraintsViewsAndProcedures".
 --  Removes the stored procedures, views and constraints added by files 01-03.
 -- =====================================================================
 
 -- Stored procedures
-DROP PROCEDURE IF EXISTS sp_update_payment_status(varchar, varchar);
-DROP PROCEDURE IF EXISTS sp_set_payment_reference(int, varchar);
-DROP PROCEDURE IF EXISTS sp_deduct_stock_for_order(int, int);
-DROP PROCEDURE IF EXISTS sp_finalize_order(int, varchar, numeric, varchar, numeric, varchar);
-DROP PROCEDURE IF EXISTS sp_add_order_item(int, int, int, varchar, varchar, varchar, varchar, int[]);
-DROP PROCEDURE IF EXISTS sp_create_order(varchar, varchar, varchar, int, varchar);
-DROP PROCEDURE IF EXISTS sp_update_pos_settings(numeric, text);
-DROP PROCEDURE IF EXISTS sp_delete_addon(int);
-DROP PROCEDURE IF EXISTS sp_toggle_addon(int);
-DROP PROCEDURE IF EXISTS sp_update_addon(int, varchar, varchar, numeric);
-DROP PROCEDURE IF EXISTS sp_add_addon(varchar, varchar, numeric, int);
-DROP PROCEDURE IF EXISTS sp_toggle_size_modifier(int);
-DROP PROCEDURE IF EXISTS sp_update_size_price(int, numeric);
-DROP PROCEDURE IF EXISTS sp_remove_product_ingredient(int, int);
-DROP PROCEDURE IF EXISTS sp_add_product_ingredient(int, int, int);
-DROP PROCEDURE IF EXISTS sp_remove_product(int, varchar);
-DROP PROCEDURE IF EXISTS sp_update_product(int, varchar, text, numeric, boolean, text, varchar, varchar);
-DROP PROCEDURE IF EXISTS sp_add_product(varchar, text, numeric, varchar, text, varchar, int);
-DROP PROCEDURE IF EXISTS sp_stock_out(int, int, text, int);
-DROP PROCEDURE IF EXISTS sp_stock_in(int, int, date, text, int);
-DROP PROCEDURE IF EXISTS sp_delete_inventory_item(int);
-DROP PROCEDURE IF EXISTS sp_update_inventory_item(int, varchar, int, varchar, numeric, int, text);
-DROP PROCEDURE IF EXISTS sp_add_inventory_item(varchar, int, int, varchar, numeric, int, date, text, int, int);
-DROP PROCEDURE IF EXISTS sp_delete_user(int, int);
-DROP PROCEDURE IF EXISTS sp_register_user(varchar, varchar, varchar, varchar, int);
+DROP PROCEDURE IF EXISTS
+    dbo.usp_update_payment_status, dbo.usp_set_payment_reference, dbo.usp_deduct_stock_for_order,
+    dbo.usp_finalize_order, dbo.usp_add_order_item, dbo.usp_create_order,
+    dbo.usp_update_pos_settings, dbo.usp_delete_addon, dbo.usp_toggle_addon, dbo.usp_update_addon,
+    dbo.usp_add_addon, dbo.usp_toggle_size_modifier, dbo.usp_update_size_price,
+    dbo.usp_remove_product_ingredient, dbo.usp_add_product_ingredient, dbo.usp_remove_product,
+    dbo.usp_update_product, dbo.usp_add_product, dbo.usp_stock_out, dbo.usp_stock_in,
+    dbo.usp_delete_inventory_item, dbo.usp_update_inventory_item, dbo.usp_add_inventory_item,
+    dbo.usp_delete_user, dbo.usp_register_user;
 
 -- Views (dependent views first)
-DROP VIEW IF EXISTS vw_daily_sales;
-DROP VIEW IF EXISTS vw_order_summary;
-DROP VIEW IF EXISTS vw_order_lines;
-DROP VIEW IF EXISTS vw_product_recipes;
-DROP VIEW IF EXISTS vw_active_promos;
-DROP VIEW IF EXISTS vw_available_products;
-DROP VIEW IF EXISTS vw_users;
-DROP VIEW IF EXISTS vw_category_breakdown;
-DROP VIEW IF EXISTS vw_dashboard_summary;
-DROP VIEW IF EXISTS vw_daily_stock_movement;
-DROP VIEW IF EXISTS vw_transaction_history;
-DROP VIEW IF EXISTS vw_low_stock_items;
-DROP VIEW IF EXISTS vw_inventory_items;
+DROP VIEW IF EXISTS
+    dbo.vw_daily_sales, dbo.vw_order_summary, dbo.vw_order_lines, dbo.vw_product_recipes,
+    dbo.vw_active_promos, dbo.vw_available_products, dbo.vw_users, dbo.vw_category_breakdown,
+    dbo.vw_dashboard_summary, dbo.vw_daily_stock_movement, dbo.vw_transaction_history,
+    dbo.vw_low_stock_items, dbo.vw_inventory_items;
 
--- Constraints and indexes
-ALTER TABLE product_archives    DROP CONSTRAINT IF EXISTS ck_product_archives_action;
-ALTER TABLE order_items         DROP CONSTRAINT IF EXISTS ck_order_items_amounts,
-                                DROP CONSTRAINT IF EXISTS ck_order_items_quantity;
-ALTER TABLE orders              DROP CONSTRAINT IF EXISTS ck_orders_amounts,
-                                DROP CONSTRAINT IF EXISTS ck_orders_payment_status,
-                                DROP CONSTRAINT IF EXISTS ck_orders_payment_mode,
-                                DROP CONSTRAINT IF EXISTS ck_orders_order_type;
-ALTER TABLE promos              DROP CONSTRAINT IF EXISTS ck_promos_value,
-                                DROP CONSTRAINT IF EXISTS ck_promos_discount_type;
-ALTER TABLE add_ons             DROP CONSTRAINT IF EXISTS ck_add_ons_price,
-                                DROP CONSTRAINT IF EXISTS uq_add_ons_category_name;
-ALTER TABLE size_modifiers      DROP CONSTRAINT IF EXISTS ck_size_modifiers_price,
-                                DROP CONSTRAINT IF EXISTS uq_size_modifiers_size_name;
-DROP INDEX IF EXISTS ix_product_ingredients_inventory_item_id;
-ALTER TABLE product_ingredients DROP CONSTRAINT IF EXISTS ck_product_ingredients_quantity,
-                                DROP CONSTRAINT IF EXISTS uq_product_ingredients_product_item,
-                                DROP CONSTRAINT IF EXISTS fk_product_ingredients_inventory_item;
-ALTER TABLE products            DROP CONSTRAINT IF EXISTS ck_products_price;
-DROP INDEX IF EXISTS ix_transactions_batch_id;
-ALTER TABLE transactions        DROP CONSTRAINT IF EXISTS ck_transactions_quantities,
-                                DROP CONSTRAINT IF EXISTS ck_transactions_type,
-                                DROP CONSTRAINT IF EXISTS fk_transactions_batch;
-ALTER TABLE inventory_batches   DROP CONSTRAINT IF EXISTS ck_inventory_batches_quantity;
-ALTER TABLE inventory_items     DROP CONSTRAINT IF EXISTS ck_inventory_items_unit,
-                                DROP CONSTRAINT IF EXISTS ck_inventory_items_min_stock,
-                                DROP CONSTRAINT IF EXISTS ck_inventory_items_cost,
-                                DROP CONSTRAINT IF EXISTS ck_inventory_items_quantity,
-                                DROP CONSTRAINT IF EXISTS uq_inventory_items_name;
-ALTER TABLE users               DROP CONSTRAINT IF EXISTS ck_users_role;
+-- Indexes
+DROP INDEX IF EXISTS ix_product_ingredients_inventory_item_id ON product_ingredients;
+DROP INDEX IF EXISTS ix_transactions_batch_id ON transactions;
 
--- Defaults
-ALTER TABLE users             ALTER COLUMN role DROP DEFAULT, ALTER COLUMN created_at DROP DEFAULT;
-ALTER TABLE categories        ALTER COLUMN icon DROP DEFAULT;
-ALTER TABLE inventory_items   ALTER COLUMN quantity DROP DEFAULT, ALTER COLUMN cost_per_unit DROP DEFAULT,
-                              ALTER COLUMN min_stock_level DROP DEFAULT, ALTER COLUMN created_at DROP DEFAULT,
-                              ALTER COLUMN updated_at DROP DEFAULT;
-ALTER TABLE inventory_batches ALTER COLUMN created_at DROP DEFAULT, ALTER COLUMN updated_at DROP DEFAULT;
-ALTER TABLE transactions      ALTER COLUMN created_at DROP DEFAULT;
-ALTER TABLE products          ALTER COLUMN is_available DROP DEFAULT, ALTER COLUMN created_at DROP DEFAULT,
-                              ALTER COLUMN updated_at DROP DEFAULT;
-ALTER TABLE size_modifiers    ALTER COLUMN is_active DROP DEFAULT, ALTER COLUMN sort_order DROP DEFAULT;
-ALTER TABLE add_ons           ALTER COLUMN is_active DROP DEFAULT, ALTER COLUMN sort_order DROP DEFAULT;
-ALTER TABLE promos            ALTER COLUMN is_active DROP DEFAULT, ALTER COLUMN created_at DROP DEFAULT;
-ALTER TABLE orders            ALTER COLUMN order_date DROP DEFAULT, ALTER COLUMN order_type DROP DEFAULT,
-                              ALTER COLUMN cashier_name DROP DEFAULT, ALTER COLUMN payment_status DROP DEFAULT,
-                              ALTER COLUMN subtotal DROP DEFAULT, ALTER COLUMN discount_value DROP DEFAULT,
-                              ALTER COLUMN promo_discount DROP DEFAULT, ALTER COLUMN tax_amount DROP DEFAULT,
-                              ALTER COLUMN total_amount DROP DEFAULT, ALTER COLUMN amount_tendered DROP DEFAULT,
-                              ALTER COLUMN change_amount DROP DEFAULT;
-ALTER TABLE order_items       ALTER COLUMN size_modifier_price DROP DEFAULT, ALTER COLUMN addons_total DROP DEFAULT;
-ALTER TABLE product_archives  ALTER COLUMN "timestamp" DROP DEFAULT;
+-- DEFAULT, CHECK, UNIQUE and FOREIGN KEY constraints
+ALTER TABLE product_archives DROP CONSTRAINT IF EXISTS
+    ck_product_archives_action, df_product_archives_timestamp;
+
+ALTER TABLE order_items DROP CONSTRAINT IF EXISTS
+    ck_order_items_amounts, ck_order_items_quantity,
+    df_order_items_addons_total, df_order_items_size_modifier_price;
+
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS
+    ck_orders_amounts, ck_orders_payment_status, ck_orders_payment_mode, ck_orders_order_type,
+    df_orders_change_amount, df_orders_amount_tendered, df_orders_total_amount, df_orders_tax_amount,
+    df_orders_promo_discount, df_orders_discount_value, df_orders_subtotal, df_orders_payment_status,
+    df_orders_cashier_name, df_orders_order_type, df_orders_order_date;
+
+ALTER TABLE promos DROP CONSTRAINT IF EXISTS
+    ck_promos_value, ck_promos_discount_type, df_promos_created_at, df_promos_is_active;
+
+ALTER TABLE add_ons DROP CONSTRAINT IF EXISTS
+    ck_add_ons_price, uq_add_ons_category_name, df_add_ons_sort_order, df_add_ons_is_active;
+
+ALTER TABLE size_modifiers DROP CONSTRAINT IF EXISTS
+    ck_size_modifiers_price, uq_size_modifiers_size_name, df_size_modifiers_sort_order, df_size_modifiers_is_active;
+
+ALTER TABLE product_ingredients DROP CONSTRAINT IF EXISTS
+    ck_product_ingredients_quantity, uq_product_ingredients_product_item, fk_product_ingredients_inventory_item;
+
+ALTER TABLE products DROP CONSTRAINT IF EXISTS
+    ck_products_price, df_products_updated_at, df_products_created_at, df_products_is_available;
+
+ALTER TABLE transactions DROP CONSTRAINT IF EXISTS
+    ck_transactions_quantities, ck_transactions_type, fk_transactions_batch, df_transactions_created_at;
+
+ALTER TABLE inventory_batches DROP CONSTRAINT IF EXISTS
+    ck_inventory_batches_quantity, df_inventory_batches_updated_at, df_inventory_batches_created_at;
+
+ALTER TABLE inventory_items DROP CONSTRAINT IF EXISTS
+    ck_inventory_items_unit, ck_inventory_items_min_stock, ck_inventory_items_cost, ck_inventory_items_quantity,
+    uq_inventory_items_name, df_inventory_items_updated_at, df_inventory_items_created_at,
+    df_inventory_items_min_stock_level, df_inventory_items_cost_per_unit, df_inventory_items_quantity;
+
+ALTER TABLE categories DROP CONSTRAINT IF EXISTS df_categories_icon;
+
+ALTER TABLE users DROP CONSTRAINT IF EXISTS ck_users_role, df_users_created_at, df_users_role;

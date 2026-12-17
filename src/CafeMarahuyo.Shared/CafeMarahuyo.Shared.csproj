@@ -9,10 +9,10 @@
   <ItemGroup>
     <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.8" />
-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.2" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
   </ItemGroup>
 
-  <!-- SQL scripts for constraints, views and stored procedures (run by the migrations) -->
+  <!-- T-SQL scripts for constraints, views and stored procedures (run by the migrations) -->
   <ItemGroup>
     <EmbeddedResource Include="Database\*.sql" LogicalName="CafeMarahuyo.Shared.Database.%(Filename)%(Extension)" />
   </ItemGroup>

@@ -10,7 +10,7 @@ namespace CafeMarahuyo.Api.Services
 
     /// <summary>
     /// Deducts recipe ingredients from inventory after a sale by calling the stored procedure
-    /// sp_deduct_stock_for_order (which reuses sp_stock_out for FIFO deduction).
+    /// usp_deduct_stock_for_order (which reuses usp_stock_out for FIFO deduction).
     /// It uses the POS DbContext on purpose: the same scoped context (and the same open
     /// database transaction) as the checkout, so the order and the stock deduction are saved together.
     /// </summary>
@@ -25,7 +25,7 @@ namespace CafeMarahuyo.Api.Services
 
         public async Task DeductStockForOrderAsync(int orderId, int performedByUserId)
         {
-            await _context.CallAsync("sp_deduct_stock_for_order", orderId, performedByUserId);
+            await _context.CallAsync("usp_deduct_stock_for_order", orderId, performedByUserId);
         }
     }
 }

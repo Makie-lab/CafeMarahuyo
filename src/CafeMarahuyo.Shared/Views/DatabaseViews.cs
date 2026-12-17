@@ -61,19 +61,19 @@ namespace CafeMarahuyo.Shared.Views
     public class VwDailyStockMovement
     {
         [Column("movement_date")] public DateOnly MovementDate { get; set; }
-        [Column("stock_in")] public long StockIn { get; set; }
-        [Column("stock_out")] public long StockOut { get; set; }
-        [Column("transaction_count")] public long TransactionCount { get; set; }
+        [Column("stock_in")] public int StockIn { get; set; }
+        [Column("stock_out")] public int StockOut { get; set; }
+        [Column("transaction_count")] public int TransactionCount { get; set; }
     }
 
     public class VwDashboardSummary
     {
-        [Column("total_items")] public long TotalItems { get; set; }
-        [Column("low_stock_count")] public long LowStockCount { get; set; }
+        [Column("total_items")] public int TotalItems { get; set; }
+        [Column("low_stock_count")] public int LowStockCount { get; set; }
         [Column("total_value")] public decimal TotalValue { get; set; }
-        [Column("today_stock_in")] public long TodayStockIn { get; set; }
-        [Column("today_stock_out")] public long TodayStockOut { get; set; }
-        [Column("today_transactions")] public long TodayTransactions { get; set; }
+        [Column("today_stock_in")] public int TodayStockIn { get; set; }
+        [Column("today_stock_out")] public int TodayStockOut { get; set; }
+        [Column("today_transactions")] public int TodayTransactions { get; set; }
     }
 
     public class VwCategoryBreakdown
@@ -81,7 +81,7 @@ namespace CafeMarahuyo.Shared.Views
         [Column("category_id")] public int CategoryId { get; set; }
         [Column("category_name")] public string CategoryName { get; set; } = string.Empty;
         [Column("icon")] public string Icon { get; set; } = string.Empty;
-        [Column("item_count")] public long ItemCount { get; set; }
+        [Column("item_count")] public int ItemCount { get; set; }
         [Column("total_value")] public decimal TotalValue { get; set; }
     }
 
@@ -165,14 +165,14 @@ namespace CafeMarahuyo.Shared.Views
         [Column("amount_tendered")] public decimal AmountTendered { get; set; }
         [Column("change_amount")] public decimal ChangeAmount { get; set; }
         [Column("receipt_footer")] public string? ReceiptFooter { get; set; }
-        [Column("item_count")] public long ItemCount { get; set; }
+        [Column("item_count")] public int ItemCount { get; set; }
         [Column("items_text")] public string ItemsText { get; set; } = string.Empty;
     }
 
     public class VwDailySales
     {
         [Column("sale_date")] public DateOnly SaleDate { get; set; }
-        [Column("total_orders")] public long TotalOrders { get; set; }
+        [Column("total_orders")] public int TotalOrders { get; set; }
         [Column("total_revenue")] public decimal TotalRevenue { get; set; }
     }
 }

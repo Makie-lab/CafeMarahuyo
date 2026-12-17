@@ -91,17 +91,17 @@ namespace CafeMarahuyo.Api.Controllers
             return Ok(users);
         }
 
-        // SP: sp_delete_user (not found / cannot delete yourself / user has inventory logs)
+        // SP: usp_delete_user (not found / cannot delete yourself / user has inventory logs)
         [HttpDelete("users/{id}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> DeleteUser(int id)
         {
             var currentUserId = int.Parse(User.FindFirstValue("id")!);
-            await _context.CallAsync("sp_delete_user", id, currentUserId);
+            await _context.CallAsync("usp_delete_user", id, currentUserId);
             return Ok(new { message = "User deleted successfully" });
         }
 
-        // SP: sp_register_user
+        // SP: usp_register_user
         [HttpPost("register")]
         public async Task<IActionResult> Register([FromBody] RegisterRequest req)
         {
@@ -125,7 +125,7 @@ namespace CafeMarahuyo.Api.Controllers
 
             // The password is hashed here, so the database only stores the BCrypt hash.
             var passwordHash = BCrypt.Net.BCrypt.HashPassword(req.Password);
-            var result = await _context.CallAsync("sp_register_user", req.Username, passwordHash, req.DisplayName, role);
+            var result = await _context.CallAsync("usp_register_user", req.Username, passwordHash, req.DisplayName, role);
 
             return StatusCode(201, new
             {

@@ -25,6 +25,12 @@ namespace CafeMarahuyo.Shared.Data
         public DbSet<VwCategoryBreakdown> VwCategoryBreakdown { get; set; } = null!;
         public DbSet<VwUser> VwUsers { get; set; } = null!;
         
+        protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+        {
+            // Money and amounts are decimal(10,2): up to 99,999,999.99 with 2 decimal places.
+            configurationBuilder.Properties<decimal>().HaveColumnType("decimal(10,2)");
+        }
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
@@ -65,11 +71,14 @@ namespace CafeMarahuyo.Shared.Data
                 .HasForeignKey(b => b.InventoryItemId)
                 .OnDelete(DeleteBehavior.Cascade);
 
+            // NO ACTION (not CASCADE): SQL Server allows only one cascade path into a table, and
+            // transactions already gets one through inventory_batches (fk_transactions_batch ... ON DELETE SET NULL).
+            // usp_delete_inventory_item deletes an item's logs itself before deleting the item.
             modelBuilder.Entity<Transaction>()
                 .HasOne(t => t.Item)
                 .WithMany()
                 .HasForeignKey(t => t.ItemId)
-                .OnDelete(DeleteBehavior.Cascade);
+                .OnDelete(DeleteBehavior.Restrict);
 
             modelBuilder.Entity<Transaction>()
                 .HasOne(t => t.User)
