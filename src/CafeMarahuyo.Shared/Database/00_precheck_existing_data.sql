@@ -3,8 +3,8 @@
 --  NOT run by the app. Run it by hand (for example in the Neon SQL editor)
 --  BEFORE deploying the new version to a database that already has data.
 --
---  Each query lists rows that would break a new rule in 01_constraints.sql.
---  Every query should return 0 rows. If one returns rows, fix those rows first,
+--  The query below lists every row that would break a new rule in 01_constraints.sql.
+--  It should return 0 rows. If it returns rows, fix those rows first,
 --  otherwise the migration stops and the app will not start.
 --  (Dangling batch links and orphan recipe lines are cleaned automatically.)
 -- =====================================================================
