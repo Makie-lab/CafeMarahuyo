@@ -184,9 +184,17 @@ Permissions are checked on the server for every page and API call; hiding button
 
 ## Project documentation
 
-The complete write-up for the final submission is in `docs/`:
+The complete write-up for the final submission is in `docs/`. Each document is a Word file (`.docx`) with the same document as a PDF next to it.
 
-- **`Cafe-Marahuyo-Inventory-System-Documentation.docx`** — the full document covering all 13 required sections (project title, background, problem statement, objectives, scope, stakeholders, system requirements, data flow diagrams, use case diagram, ERD with data dictionary, UI design, conclusion, references) plus appendices on how to run the system, the stored procedures and the Mermaid code of every diagram. Open it in Microsoft Word or Google Docs and fill in the parts highlighted in yellow (group members, course, instructor, school and date).
+For the DBA rubric (constraints, relationships, functionality, stored procedures and views, explanation of the procedures, documentation):
+
+- **`LMR-DDR-Cafe-Marahuyo-Inventory-System`** — the Logical Model Report and Detailed Design Report in the PUPQC template format: system description, requirements, ERD, system composition, screenshots of every form, restore, report and logout forms, relational database figures, the data dictionary of all 7 tables, all 61 constraints, the 7 views and 2 functions, the 30 stored procedures, input forms and screens. Fill in the group member names and logos on both cover pages.
+- **`Cafe-Marahuyo-Inventory-System-Walkthrough`** — a study guide that follows the rubric row by row: what was checked and changed, constraint demos, the table relationships, a demo script, the CRUD check of every table, how PHP connects to SQL Server and runs a procedure, every stored procedure explained one by one with the code of the main ones, and the test results. Every SQL example in it was run against the real database.
+- **`Cafe-Marahuyo-Inventory-Stored-Procedures-and-Views-Reference`** — a table of every stored procedure, view and function with what it does and every file and line where it appears: where it is defined, what it uses, the PHP line that runs it, the page script line that sends the request, and the procedures that read each view. The line numbers link to the code on GitHub (commit `74f9502`).
+
+The project document and the files it was made from:
+
+- **`Cafe-Marahuyo-Inventory-System-Documentation.docx`** — the full document covering all 13 required sections (project title, background, problem statement, objectives, scope, stakeholders, system requirements, data flow diagrams, use case diagram, ERD with data dictionary, UI design, conclusion, references) plus appendices on how to run the system, the stored procedures and the Mermaid code of every diagram. Open it in Microsoft Word or Google Docs and fill in the parts highlighted in yellow (group members, course, instructor, school and date). It was written before the six newer views were added, so it describes only `vw_ItemStock`; the LMR-DDR lists all seven.
 - **`Cafe-Marahuyo-Inventory-System-Documentation.pdf`** — the same document as a PDF for quick viewing.
 - `system-design.md` — the technical sections (7–11) in Markdown, with the diagrams drawn by GitHub and an **Open in Mermaid Live Editor** link under each one.
 - `diagrams/` — the context diagram, Level 0 DFD, use case diagram and ERD. Each diagram has a Mermaid file (`.mmd`) and the PNG figure exported from it for the Word and PDF files.
