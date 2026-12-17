@@ -65,7 +65,7 @@ The project includes two double-click files for Windows: **`start-windows.bat`**
 
 1. Download the project ZIP: https://github.com/Makie-lab/CafeMarahuyo/archive/refs/heads/inventory-system.zip
 2. Right-click the ZIP → **Extract All**, and extract it to a normal folder such as `C:\CafeMarahuyo`. Avoid OneDrive folders (Desktop and Documents are often synced to OneDrive), because Docker can't always read files there.
-3. Open the extracted folder and double-click **`start-windows.bat`**. If Windows warns about the file, choose **More info → Run anyway** (or **Run**).
+3. Open the folder **`CafeMarahuyo-inventory-system`** inside the extracted folder and double-click **`start-windows.bat`**. If Windows warns about the file, choose **More info → Run anyway** (or **Run**).
 4. A black window opens. It starts Docker Desktop if needed, creates the settings file `.env`, and starts the system. The first start takes 5 to 15 minutes. Then your browser opens **http://localhost:8080** by itself.
 5. Sign in with `admin` / `Admin@2026` and change the password from the avatar menu.
 
@@ -221,6 +221,7 @@ The settings between the `---` lines at the top of each file (theme, layout, fon
 | The page says the database is not reachable | Wait until `docker compose ps` shows `db` as healthy and `db-init` as exited (0), then reload. `docker compose logs db-init` shows setup errors. |
 | `Bind for 127.0.0.1:14333 failed: port is already allocated` (or the same for 8080) | Another program, often another SQL Server container, already uses that port. Set `DB_HOST_PORT` (or `APP_PORT`) in `.env` to a free port and run `docker compose up -d` (on Windows, run `start-windows.bat` again). To see what holds a port: `lsof -i :14333` on a Mac, `netstat -ano | findstr :14333` on Windows. |
 | Windows: `start-windows.bat` says Docker Desktop did not start | Open Docker Desktop from the Start menu and wait until it shows **Engine running**. If it asks to install or update WSL, do that and restart Windows. |
+| Windows: Docker Desktop says virtualization is not enabled, or WSL 2 cannot start | Turn on virtualization (Intel VT-x, or AMD-V / SVM) in the computer's BIOS or UEFI settings, then restart Windows. Task Manager → Performance → CPU shows **Virtualization: Enabled** when it is on. |
 | Changed `APP_DB_PASSWORD` in `.env` | Run `docker compose up -d`; the setup job updates the login password. |
 
 ## Credits
