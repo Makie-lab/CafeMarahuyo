@@ -11,12 +11,13 @@ let currentSort = 'name';
 let currentOrder = 'asc';
 let categories = [];
 const user = getUser();
-const isAdmin = user && user.role === 'admin';
+// Same rule as the API: admin and Inventory Manager can add, edit and delete items.
+const canManageItems = user && ['admin', 'Inventory Manager'].includes(user.role);
 
 document.addEventListener('DOMContentLoaded', () => {
     if (!requireAuthentication()) return;
 
-    if (isAdmin) {
+    if (canManageItems) {
         const addBtn = document.getElementById('btn-add-item');
         if (addBtn) addBtn.style.display = '';
     }
@@ -187,7 +188,7 @@ function renderTable(items) {
                         <button class="btn btn-ghost btn-icon" title="Remove Stocks" onclick="openStockOut(${item.id}, '${escapeAttr(item.name)}', ${item.quantity}, '${item.unit}')">
                             <span class="material-icons-round text-danger">remove_circle</span>
                         </button>
-                        ${isAdmin ? `
+                        ${canManageItems ? `
                             <button class="btn btn-ghost btn-icon" title="Edit" onclick="openEditItem(${item.id})">
                                 <span class="material-icons-round text-accent">edit</span>
                             </button>

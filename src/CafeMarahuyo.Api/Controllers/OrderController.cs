@@ -3,57 +3,64 @@ using System.Linq;
 using System.Threading.Tasks;
 using CafeMarahuyo.Shared.Data;
 using CafeMarahuyo.Shared.DTOs;
-using CafeMarahuyo.Shared.Entities;
+using CafeMarahuyo.Shared.Views;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using System.Security.Claims;
 using System.Collections.Generic;
 using System.Text.Json;
 
 namespace CafeMarahuyo.Api.Controllers
 {
+    /// <summary>
+    /// POS terminal, order history and menu management.
+    /// Reads use views (vw_available_products, vw_active_promos, vw_order_summary, vw_order_lines,
+    /// vw_daily_sales, vw_product_recipes); every change calls a stored procedure (usp_...).
+    /// </summary>
     [ApiController]
     [Route("api/orders")]
     [Authorize]
     public class OrderController : ControllerBase
     {
         private readonly PosDbContext _context;
-        private readonly CafeDbContext _cafeContext;
         private readonly CafeMarahuyo.Api.Services.IInventoryManager _inventoryManager;
+        private readonly IConfiguration _config;
 
-        public OrderController(PosDbContext context, CafeDbContext cafeContext, CafeMarahuyo.Api.Services.IInventoryManager inventoryManager)
+        public OrderController(PosDbContext context, CafeMarahuyo.Api.Services.IInventoryManager inventoryManager, IConfiguration config)
         {
             _context = context;
-            _cafeContext = cafeContext;
             _inventoryManager = inventoryManager;
+            _config = config;
         }
+
+        private string CurrentDisplayName() => User.FindFirstValue("displayName") ?? "Unknown";
 
         // ==========================================
         // 1. PRODUCTS & CUSTOMIZATIONS
         // ==========================================
 
+        // VIEW: vw_available_products
         [HttpGet("products")]
         public async Task<IActionResult> GetProducts()
         {
-            var products = await _context.Products
-                .Where(p => p.IsAvailable)
+            var products = await _context.VwAvailableProducts
                 .OrderBy(p => p.CategoryName)
                 .ThenBy(p => p.Name)
+                .Select(p => new ProductDto
+                {
+                    Id = p.Id,
+                    Name = p.Name,
+                    CategoryName = p.CategoryName,
+                    Price = p.Price,
+                    ImageUrl = p.ImageUrl,
+                    Description = p.Description,
+                    IsAvailable = p.IsAvailable
+                })
                 .ToListAsync();
 
-            var dtos = products.Select(p => new ProductDto
-            {
-                Id = p.Id,
-                Name = p.Name,
-                CategoryName = p.CategoryName,
-                Price = p.Price,
-                ImageUrl = p.ImageUrl,
-                Description = p.Description,
-                IsAvailable = p.IsAvailable
-            });
-
-            return Ok(dtos);
+            return Ok(products);
         }
 
         [HttpGet("size-modifiers")]
@@ -100,16 +107,18 @@ namespace CafeMarahuyo.Api.Controllers
             var taxRateStr = settings.FirstOrDefault(s => s.Key == "tax_rate")?.Value ?? "0";
             var footer = settings.FirstOrDefault(s => s.Key == "receipt_footer")?.Value ?? "";
 
-            decimal.TryParse(taxRateStr, out decimal taxRate);
+            decimal.TryParse(taxRateStr, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out decimal taxRate);
 
             return Ok(new PosSettingsDto { TaxRate = taxRate, ReceiptFooter = footer });
         }
 
+        // VIEW: vw_active_promos (active and not expired)
         [HttpPost("validate-promo")]
         public async Task<IActionResult> ValidatePromo([FromBody] ValidatePromoRequest req)
         {
-            var promo = await _context.Promos.FirstOrDefaultAsync(p => p.Code.ToLower() == req.PromoCode.ToLower());
-            if (promo == null || !promo.IsActive || (promo.ValidUntil.HasValue && promo.ValidUntil < DateTime.UtcNow))
+            var code = (req.PromoCode ?? "").ToLower();
+            var promo = await _context.VwActivePromos.FirstOrDefaultAsync(p => p.Code.ToLower() == code);
+            if (promo == null)
                 return BadRequest(new { error = "Invalid or expired promo code" });
 
             return Ok(new { Code = promo.Code, DiscountType = promo.DiscountType, Value = promo.Value });
@@ -120,305 +129,150 @@ namespace CafeMarahuyo.Api.Controllers
         // 2. CHECKOUT & HISTORY
         // ==========================================
 
+        // SPs: usp_create_order -> usp_add_order_item (per item) -> usp_finalize_order -> usp_deduct_stock_for_order
         [HttpPost("checkout")]
         public async Task<IActionResult> Checkout([FromBody] CreateOrderRequest req)
         {
             if (req.Items == null || !req.Items.Any())
                 return BadRequest(new { error = "Order must contain at least one item." });
 
-            var cashierName = User.FindFirstValue("displayName") ?? "Unknown";
-            
-            // Get Settings for tax and footer
-            var settings = await _context.PosSettings.ToListAsync();
-            var taxRateStr = settings.FirstOrDefault(s => s.Key == "tax_rate")?.Value ?? "0";
-            var receiptFooter = settings.FirstOrDefault(s => s.Key == "receipt_footer")?.Value ?? "";
-            decimal.TryParse(taxRateStr, out decimal taxRatePercent);
+            int userId = int.TryParse(User.FindFirstValue("id"), out int parsedUserId) ? parsedUserId : 1;
+            string? manualReference = string.IsNullOrWhiteSpace(req.ReferenceCode) ? null : req.ReferenceCode;
+            bool useXendit = req.PaymentMode == "E-Wallet" && req.UseXendit;
 
-            using var transaction = await _context.Database.BeginTransactionAsync();
+            int orderId;
+            string orderNumber;
+
+            // All four stored procedures run in ONE database transaction.
+            // If any of them THROWs an error, nothing is saved (the transaction is rolled back).
+            await using (var transaction = await _context.Database.BeginTransactionAsync())
+            {
+                var created = await _context.CallAsync("usp_create_order", req.OrderType, req.PaymentMode, CurrentDisplayName());
+                orderId = (int)created["p_order_id"]!;
+                orderNumber = (string)created["p_order_number"]!;
+
+                foreach (var item in req.Items)
+                {
+                    // Only the add-on ids are sent, as a comma-separated list such as "7,2".
+                    // The procedure reads the prices from the add_ons table.
+                    var addOnIds = string.Join(",", (item.AddOns ?? new List<CreateOrderItemAddOnRequest>()).Select(a => a.AddOnId));
+                    await _context.CallAsync("usp_add_order_item", orderId, item.ProductId, item.Quantity,
+                        item.Size, item.Temperature, item.IceLevel, item.SugarLevel, addOnIds);
+                }
+
+                await _context.CallAsync("usp_finalize_order", orderId, req.DiscountType, req.DiscountValue,
+                    req.PromoCode, req.AmountTendered, useXendit ? null : manualReference);
+
+                await _inventoryManager.DeductStockForOrderAsync(orderId, userId);
+
+                await transaction.CommitAsync();
+            }
+
+            if (req.PaymentMode == "E-Wallet")
+            {
+                if (!useXendit)
+                    return StatusCode(201, new { message = "Order created successfully with manual reference.", orderId, orderNumber });
+
+                return await CreateXenditInvoiceAsync(orderId, orderNumber);
+            }
+
+            return StatusCode(201, new { message = "Order created successfully", orderId, orderNumber });
+        }
+
+        // The order is already saved (status 'Pending'). This only asks Xendit for a payment link.
+        private async Task<IActionResult> CreateXenditInvoiceAsync(int orderId, string orderNumber)
+        {
+            var apiKey = _config["XenditApiKey"];
+            if (string.IsNullOrEmpty(apiKey))
+                return StatusCode(500, new { error = "Failed to generate E-Wallet payment link: Xendit API key not configured." });
+
+            var totalAmount = await _context.Orders.Where(o => o.Id == orderId).Select(o => o.TotalAmount).FirstAsync();
+
             try
             {
-                decimal subtotal = 0;
-                var orderItems = new List<OrderItem>();
-                
-                foreach (var itemReq in req.Items)
+                using var httpClient = new System.Net.Http.HttpClient();
+                httpClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
+                    "Basic", Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes($"{apiKey}:")));
+
+                var payload = new
                 {
-                    var product = await _context.Products
-                        .Include(p => p.Ingredients)
-                        .FirstOrDefaultAsync(p => p.Id == itemReq.ProductId);
-                    if (product == null || !product.IsAvailable)
-                        return BadRequest(new { error = $"Product ID {itemReq.ProductId} is unavailable." });
-
-                    decimal sizePrice = 0;
-                    if (!string.IsNullOrEmpty(itemReq.Size))
-                    {
-                        var sizeMod = await _context.SizeModifiers.FirstOrDefaultAsync(s => s.SizeName == itemReq.Size);
-                        if (sizeMod != null) sizePrice = sizeMod.PriceModifier;
-                    }
-
-                    decimal addonsTotal = 0;
-                    string customizationsJson = null;
-                    if (itemReq.AddOns != null && itemReq.AddOns.Any())
-                    {
-                        addonsTotal = itemReq.AddOns.Sum(a => a.Price);
-                        customizationsJson = JsonSerializer.Serialize(itemReq.AddOns);
-                    }
-
-                    var itemUnitSubtotal = product.Price + sizePrice + addonsTotal;
-                    var itemSubtotal = itemUnitSubtotal * itemReq.Quantity;
-                    subtotal += itemSubtotal;
-
-                    orderItems.Add(new OrderItem
-                    {
-                        ProductId = product.Id,
-                        Quantity = itemReq.Quantity,
-                        UnitPrice = product.Price,
-                        Size = itemReq.Size,
-                        SizeModifierPrice = sizePrice,
-                        Temperature = itemReq.Temperature,
-                        IceLevel = itemReq.IceLevel,
-                        SugarLevel = itemReq.SugarLevel,
-                        CustomizationsJson = customizationsJson,
-                        AddonsTotal = addonsTotal,
-                        Subtotal = itemSubtotal
-                    });
-
-                    // Inventory deduction moved to IInventoryManager
-                }
-
-                // Handle Discount
-                decimal discountAmount = 0;
-                if (!string.IsNullOrEmpty(req.DiscountType) && req.DiscountValue > 0)
-                {
-                    if (req.DiscountType == "percentage")
-                        discountAmount = subtotal * (req.DiscountValue / 100);
-                    else if (req.DiscountType == "fixed")
-                        discountAmount = req.DiscountValue;
-                }
-                
-                // If promo code was applied on top or instead
-                if (!string.IsNullOrEmpty(req.PromoCode))
-                {
-                    var promo = await _context.Promos.FirstOrDefaultAsync(p => p.Code.ToLower() == req.PromoCode.ToLower());
-                    if (promo != null && promo.IsActive)
-                    {
-                        if (promo.DiscountType == "percentage")
-                            discountAmount = subtotal * (promo.Value / 100);
-                        else if (promo.DiscountType == "fixed")
-                            discountAmount = promo.Value;
-                    }
-                }
-
-                if (discountAmount > subtotal) discountAmount = subtotal;
-
-                var discountedSubtotal = subtotal - discountAmount;
-                var taxAmount = discountedSubtotal * (taxRatePercent / 100);
-                var totalAmount = discountedSubtotal + taxAmount;
-
-                var change = req.PaymentMode == "Cash" ? Math.Max(0, req.AmountTendered - totalAmount) : 0;
-
-                // Generate Order Number
-                var today = DateTime.UtcNow;
-                var todayStr = today.ToString("yyyyMMdd");
-                var countToday = await _context.Orders.CountAsync(o => o.OrderNumber.StartsWith($"ORD-{todayStr}"));
-                var orderNumber = $"ORD-{todayStr}-{(countToday + 1):D4}";
-
-                var order = new Order
-                {
-                    OrderNumber = orderNumber,
-                    OrderDate = today,
-                    OrderType = req.OrderType,
-                    Subtotal = subtotal,
-                    DiscountType = req.DiscountType ?? (req.PromoCode != null ? "promo" : null),
-                    DiscountValue = req.DiscountValue,
-                    PromoCode = req.PromoCode,
-                    PromoDiscount = discountAmount,
-                    TaxAmount = taxAmount,
-                    TotalAmount = totalAmount,
-                    PaymentMode = req.PaymentMode,
-                    AmountTendered = req.PaymentMode == "Cash" ? req.AmountTendered : totalAmount,
-                    ChangeAmount = change,
-                    CashierName = cashierName,
-                    ReceiptFooter = receiptFooter,
-                    PaymentReference = req.ReferenceCode,
-                    Items = orderItems
+                    external_id = orderNumber,
+                    amount = (long)totalAmount,
+                    payer_email = "customer@cafemarahuyo.com",
+                    description = $"Cafe Marahuyo Order {orderNumber}"
                 };
 
-                order.PaymentStatus = req.PaymentMode == "E-Wallet" ? "Pending" : "Completed";
+                var content = new System.Net.Http.StringContent(JsonSerializer.Serialize(payload), System.Text.Encoding.UTF8, "application/json");
+                var response = await httpClient.PostAsync("https://api.xendit.co/v2/invoices", content);
+                var responseString = await response.Content.ReadAsStringAsync();
 
-                _context.Orders.Add(order);
-                await _context.SaveChangesAsync();
-                
-                int userId = 1;
-                if (int.TryParse(User.FindFirstValue("id"), out int parsedUserId))
-                    userId = parsedUserId;
+                if (!response.IsSuccessStatusCode)
+                    throw new Exception($"Xendit API returned {response.StatusCode}: {responseString}");
 
-                await _inventoryManager.DeductStockForOrderAsync(order, userId);
-                await _cafeContext.SaveChangesAsync();
-                await transaction.CommitAsync();
+                var responseData = JsonSerializer.Deserialize<JsonElement>(responseString);
+                var invoiceId = responseData.GetProperty("id").GetString();
+                var invoiceUrl = responseData.GetProperty("invoice_url").GetString();
 
-                if (req.PaymentMode == "E-Wallet")
-                {
-                    if (!req.UseXendit)
-                    {
-                        order.PaymentReference = req.ReferenceCode;
-                        order.PaymentStatus = "Completed";
-                        await _context.SaveChangesAsync();
-                        return StatusCode(201, new { message = "Order created successfully with manual reference.", orderId = order.Id, orderNumber = order.OrderNumber });
-                    }
+                await _context.CallAsync("usp_set_payment_reference", orderId, invoiceId);
 
-                    var apiKey = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>(HttpContext.RequestServices)["XenditApiKey"];
-                    if (string.IsNullOrEmpty(apiKey)) throw new Exception("Xendit API key not configured.");
-                    
-                    using var httpClient = new System.Net.Http.HttpClient();
-                    httpClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue(
-                        "Basic", Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes($"{apiKey}:")));
-
-                    var payload = new
-                    {
-                        external_id = order.OrderNumber,
-                        amount = (long)order.TotalAmount,
-                        payer_email = "customer@cafemarahuyo.com",
-                        description = $"Cafe Marahuyo Order {order.OrderNumber}"
-                    };
-
-                    try
-                    {
-                        var content = new System.Net.Http.StringContent(JsonSerializer.Serialize(payload), System.Text.Encoding.UTF8, "application/json");
-                        var response = await httpClient.PostAsync("https://api.xendit.co/v2/invoices", content);
-                        var responseString = await response.Content.ReadAsStringAsync();
-
-                        if (!response.IsSuccessStatusCode)
-                            throw new Exception($"Xendit API returned {response.StatusCode}: {responseString}");
-
-                        var responseData = JsonSerializer.Deserialize<JsonElement>(responseString);
-                        var invoiceId = responseData.GetProperty("id").GetString();
-                        var invoiceUrl = responseData.GetProperty("invoice_url").GetString();
-
-                        order.PaymentReference = invoiceId;
-                        await _context.SaveChangesAsync();
-
-                        return StatusCode(201, new 
-                        { 
-                            message = "Order created successfully. Please pay using the link.", 
-                            orderId = order.Id, 
-                            orderNumber = order.OrderNumber,
-                            paymentUrl = invoiceUrl
-                        });
-                    }
-                    catch (Exception ex)
-                    {
-                        return StatusCode(500, new { error = "Failed to generate E-Wallet payment link: " + ex.Message });
-                    }
-                }
-
-                return StatusCode(201, new { message = "Order created successfully", orderId = order.Id, orderNumber = order.OrderNumber });
+                return StatusCode(201, new 
+                { 
+                    message = "Order created successfully. Please pay using the link.", 
+                    orderId, 
+                    orderNumber,
+                    paymentUrl = invoiceUrl
+                });
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                await transaction.RollbackAsync();
-                return StatusCode(500, new { error = "Server error during checkout" });
+                return StatusCode(500, new { error = "Failed to generate E-Wallet payment link: " + ex.Message });
             }
         }
 
+        // VIEWS: vw_order_summary + vw_order_lines
         [HttpGet("{id}/receipt")]
         public async Task<IActionResult> GetReceipt(int id)
         {
-            var order = await _context.Orders
-                .Include(o => o.Items)
-                .ThenInclude(i => i.Product)
-                .FirstOrDefaultAsync(o => o.Id == id);
-                
+            var order = await _context.VwOrderSummary.FirstOrDefaultAsync(o => o.Id == id);
             if (order == null) return NotFound();
 
-            var dto = MapToOrderDto(order);
-            return Ok(dto);
+            var lines = await _context.VwOrderLines.Where(l => l.OrderId == id).OrderBy(l => l.Id).ToListAsync();
+            return Ok(ToOrderDto(order, lines));
         }
 
+        // VIEWS: vw_order_summary (search + filters) + vw_order_lines
         [HttpGet("history")]
         public async Task<IActionResult> GetHistory([FromQuery] string? search, [FromQuery] string? dateFrom, [FromQuery] string? dateTo, [FromQuery] string? paymentMode, [FromQuery] string? orderType)
         {
-            var query = _context.Orders
-                .Include(o => o.Items)
-                .ThenInclude(i => i.Product)
-                .AsQueryable();
+            var orders = await FilterOrders(search, dateFrom, dateTo, paymentMode, orderType)
+                .OrderByDescending(o => o.OrderDate)
+                .Take(100)
+                .ToListAsync();
 
-            if (!string.IsNullOrEmpty(search))
-            {
-                var s = search.ToLower();
-                query = query.Where(o => o.OrderNumber.ToLower().Contains(s) || 
-                                         o.CashierName.ToLower().Contains(s) ||
-                                         o.Items.Any(i => i.Product.Name.ToLower().Contains(s)));
-            }
+            var orderIds = orders.Select(o => o.Id).ToList();
+            var lines = (await _context.VwOrderLines
+                    .Where(l => orderIds.Contains(l.OrderId))
+                    .OrderBy(l => l.Id)
+                    .ToListAsync())
+                .ToLookup(l => l.OrderId);
 
-            if (!string.IsNullOrEmpty(dateFrom) && DateTime.TryParse(dateFrom, out DateTime from))
-            {
-                query = query.Where(o => o.OrderDate >= from.ToUniversalTime());
-            }
-            if (!string.IsNullOrEmpty(dateTo) && DateTime.TryParse(dateTo, out DateTime to))
-            {
-                query = query.Where(o => o.OrderDate <= to.ToUniversalTime().AddDays(1).AddTicks(-1));
-            }
-            if (!string.IsNullOrEmpty(paymentMode))
-            {
-                query = query.Where(o => o.PaymentMode == paymentMode);
-            }
-            if (!string.IsNullOrEmpty(orderType))
-            {
-                query = query.Where(o => o.OrderType == orderType);
-            }
-
-            var orders = await query.OrderByDescending(o => o.OrderDate).Take(100).ToListAsync();
-            var dtos = orders.Select(MapToOrderDto);
-            return Ok(dtos);
+            return Ok(orders.Select(o => ToOrderDto(o, lines[o.Id])));
         }
 
+        // VIEW: vw_order_summary (items_text is already "2x Americano | 1x Matcha Latte")
         [HttpGet("export/excel")]
         public async Task<IActionResult> ExportExcel([FromQuery] string? search, [FromQuery] string? dateFrom, [FromQuery] string? dateTo, [FromQuery] string? paymentMode, [FromQuery] string? orderType)
         {
-            var query = _context.Orders
-                .Include(o => o.Items)
-                .ThenInclude(i => i.Product)
-                .AsQueryable();
-
-            if (!string.IsNullOrEmpty(search))
-            {
-                var s = search.ToLower();
-                query = query.Where(o => o.OrderNumber.ToLower().Contains(s) || 
-                                         o.CashierName.ToLower().Contains(s) ||
-                                         o.Items.Any(i => i.Product.Name.ToLower().Contains(s)));
-            }
-
             var filename = "cafe_marahuyo_pos_history";
-
-            if (!string.IsNullOrEmpty(dateFrom) && DateTime.TryParse(dateFrom, out DateTime from))
-            {
-                query = query.Where(o => o.OrderDate >= from.ToUniversalTime());
-                filename += $"_from_{dateFrom}";
-            }
-            if (!string.IsNullOrEmpty(dateTo) && DateTime.TryParse(dateTo, out DateTime to))
-            {
-                query = query.Where(o => o.OrderDate <= to.ToUniversalTime().AddDays(1).AddTicks(-1));
-                filename += $"_to_{dateTo}";
-            }
-
+            if (!string.IsNullOrEmpty(dateFrom) && DateTime.TryParse(dateFrom, out _)) filename += $"_from_{dateFrom}";
+            if (!string.IsNullOrEmpty(dateTo) && DateTime.TryParse(dateTo, out _)) filename += $"_to_{dateTo}";
             if (string.IsNullOrEmpty(dateFrom) && string.IsNullOrEmpty(dateTo))
-            {
-                var timestamp = DateTime.UtcNow.AddHours(8).ToString("MM-dd-yyyy_hh-mm-tt");
-                filename += $"_{timestamp}";
-            }
-            
+                filename += $"_{DateTime.UtcNow.AddHours(8):MM-dd-yyyy_hh-mm-tt}";
             filename += ".xlsx";
 
-            if (!string.IsNullOrEmpty(paymentMode))
-            {
-                query = query.Where(o => o.PaymentMode == paymentMode);
-            }
-            if (!string.IsNullOrEmpty(orderType))
-            {
-                query = query.Where(o => o.OrderType == orderType);
-            }
-
-            var orders = await query.OrderByDescending(o => o.OrderDate).ToListAsync();
+            var orders = await FilterOrders(search, dateFrom, dateTo, paymentMode, orderType)
+                .OrderByDescending(o => o.OrderDate)
+                .ToListAsync();
 
             using var workbook = new ClosedXML.Excel.XLWorkbook();
             var ws = workbook.Worksheets.Add("POS History");
@@ -434,8 +288,6 @@ namespace CafeMarahuyo.Api.Controllers
             int row = 2;
             foreach (var o in orders)
             {
-                var itemsStr = string.Join(" | ", o.Items.Select(i => $"{i.Quantity}x {i.Product?.Name}"));
-                
                 ws.Cell(row, 1).Value = o.OrderNumber;
                 ws.Cell(row, 2).Value = o.OrderDate.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
                 ws.Cell(row, 3).Value = o.OrderType;
@@ -443,8 +295,7 @@ namespace CafeMarahuyo.Api.Controllers
                 ws.Cell(row, 5).Value = o.TotalAmount;
                 ws.Cell(row, 5).Style.NumberFormat.Format = "₱ #,##0.00";
                 ws.Cell(row, 6).Value = o.CashierName;
-                ws.Cell(row, 7).Value = itemsStr;
-
+                ws.Cell(row, 7).Value = o.ItemsText;
                 row++;
             }
 
@@ -452,37 +303,67 @@ namespace CafeMarahuyo.Api.Controllers
 
             using var stream = new System.IO.MemoryStream();
             workbook.SaveAs(stream);
-            var content = stream.ToArray();
 
-            Response.Headers.Add("Content-Disposition", $"attachment; filename={filename}");
-            return File(content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            Response.Headers.Append("Content-Disposition", $"attachment; filename={filename}");
+            return File(stream.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         }
 
+        // VIEW: vw_daily_sales
         [HttpGet("history/summary")]
         public async Task<IActionResult> GetHistorySummary([FromQuery] string period = "daily") // daily, weekly, monthly
         {
-            var query = _context.Orders.AsQueryable();
-            var now = DateTime.UtcNow;
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var fromDate = period switch
+            {
+                "daily" => today,
+                "weekly" => today.AddDays(-7),
+                "monthly" => today.AddDays(-30),
+                _ => DateOnly.MinValue
+            };
 
-            if (period == "daily")
-                query = query.Where(o => o.OrderDate >= now.Date);
-            else if (period == "weekly")
-                query = query.Where(o => o.OrderDate >= now.Date.AddDays(-7));
-            else if (period == "monthly")
-                query = query.Where(o => o.OrderDate >= now.Date.AddDays(-30));
-
-            var totalRevenue = await query.SumAsync(o => (decimal?)o.TotalAmount) ?? 0;
-            var totalOrders = await query.CountAsync();
+            var days = _context.VwDailySales.Where(d => d.SaleDate >= fromDate);
 
             return Ok(new SalesSummaryDto
             {
                 Period = period,
-                TotalRevenue = totalRevenue,
-                TotalOrders = totalOrders
+                TotalRevenue = await days.SumAsync(d => (decimal?)d.TotalRevenue) ?? 0,
+                TotalOrders = await days.SumAsync(d => (int?)d.TotalOrders) ?? 0
             });
         }
 
-        private OrderDto MapToOrderDto(Order o)
+        private IQueryable<VwOrderSummary> FilterOrders(string? search, string? dateFrom, string? dateTo, string? paymentMode, string? orderType)
+        {
+            var query = _context.VwOrderSummary.AsQueryable();
+
+            if (!string.IsNullOrEmpty(search))
+            {
+                // LIKE '%search%' (case-insensitive with SQL Server's default collation)
+                query = query.Where(o => o.OrderNumber.Contains(search) ||
+                                         o.CashierName.Contains(search) ||
+                                         o.ItemsText.Contains(search));
+            }
+            if (!string.IsNullOrEmpty(dateFrom) && DateTime.TryParse(dateFrom, out DateTime from))
+            {
+                var fromUtc = from.ToUniversalTime();
+                query = query.Where(o => o.OrderDate >= fromUtc);
+            }
+            if (!string.IsNullOrEmpty(dateTo) && DateTime.TryParse(dateTo, out DateTime to))
+            {
+                var toUtc = to.ToUniversalTime().AddDays(1).AddTicks(-1);
+                query = query.Where(o => o.OrderDate <= toUtc);
+            }
+            if (!string.IsNullOrEmpty(paymentMode))
+            {
+                query = query.Where(o => o.PaymentMode == paymentMode);
+            }
+            if (!string.IsNullOrEmpty(orderType))
+            {
+                query = query.Where(o => o.OrderType == orderType);
+            }
+            return query;
+        }
+
+        private static OrderDto ToOrderDto(VwOrderSummary o, IEnumerable<VwOrderLine> lines)
         {
             return new OrderDto
             {
@@ -502,10 +383,10 @@ namespace CafeMarahuyo.Api.Controllers
                 ChangeAmount = o.ChangeAmount,
                 CashierName = o.CashierName,
                 ReceiptFooter = o.ReceiptFooter,
-                Items = o.Items.Select(i => new OrderItemDto
+                Items = lines.Select(i => new OrderItemDto
                 {
                     ProductId = i.ProductId,
-                    ProductName = i.Product?.Name ?? "Unknown",
+                    ProductName = i.ProductName,
                     Quantity = i.Quantity,
                     UnitPrice = i.UnitPrice,
                     Size = i.Size,
@@ -521,133 +402,88 @@ namespace CafeMarahuyo.Api.Controllers
         }
 
         // ==========================================
-        // 3. SUPERADMIN PANEL
+        // 3. SUPERADMIN PANEL (menu management)
         // ==========================================
 
+        // TABLE products + VIEW vw_product_recipes
         [HttpGet("products/all")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> GetAllProductsAdmin()
         {
             var products = await _context.Products
-                .Include(p => p.Ingredients)
-                .OrderBy(p => p.CategoryName).ThenBy(p => p.Name).ToListAsync();
-                
-            var result = new List<ProductDto>();
-            foreach(var p in products)
+                .OrderBy(p => p.CategoryName).ThenBy(p => p.Name)
+                .ToListAsync();
+
+            var recipes = (await _context.VwProductRecipes.OrderBy(r => r.IngredientId).ToListAsync())
+                .ToLookup(r => r.ProductId);
+
+            var result = products.Select(p => new ProductDto
             {
-                var dto = new ProductDto { Id = p.Id, Name = p.Name, CategoryName = p.CategoryName, Price = p.Price, Description = p.Description, IsAvailable = p.IsAvailable };
-                if (p.Ingredients != null && p.Ingredients.Any())
+                Id = p.Id,
+                Name = p.Name,
+                CategoryName = p.CategoryName,
+                Price = p.Price,
+                ImageUrl = p.ImageUrl,
+                Description = p.Description,
+                IsAvailable = p.IsAvailable,
+                Ingredients = recipes[p.Id].Select(r => new ProductIngredientDto
                 {
-                    // Fetch inventory names
-                    var invIds = p.Ingredients.Select(i => i.InventoryItemId).ToList();
-                    var invItems = await _cafeContext.InventoryItems.Where(i => invIds.Contains(i.Id)).ToDictionaryAsync(i => i.Id, i => i);
-                    
-                    foreach(var ing in p.Ingredients)
-                    {
-                        if(invItems.TryGetValue(ing.InventoryItemId, out var invItem))
-                        {
-                            dto.Ingredients.Add(new ProductIngredientDto
-                            {
-                                Id = ing.Id,
-                                ProductId = ing.ProductId,
-                                InventoryItemId = ing.InventoryItemId,
-                                InventoryItemName = invItem.Name,
-                                Unit = invItem.Unit,
-                                QuantityRequired = ing.QuantityRequired
-                            });
-                        }
-                    }
-                }
-                result.Add(dto);
-            }
+                    Id = r.IngredientId,
+                    ProductId = r.ProductId,
+                    InventoryItemId = r.InventoryItemId,
+                    InventoryItemName = r.InventoryItemName,
+                    Unit = r.Unit,
+                    QuantityRequired = r.QuantityRequired
+                }).ToList()
+            });
+
             return Ok(result);
         }
 
+        // SP: usp_add_product_ingredient
         [HttpPost("products/{productId}/ingredients")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> AddProductIngredient(int productId, [FromBody] CreateProductIngredientRequest req)
         {
-            var product = await _context.Products.FindAsync(productId);
-            if (product == null) return NotFound("Product not found");
-
-            var invItem = await _cafeContext.InventoryItems.FindAsync(req.InventoryItemId);
-            if (invItem == null) return NotFound("Inventory item not found");
-
-            var existing = await _context.ProductIngredients.FirstOrDefaultAsync(i => i.ProductId == productId && i.InventoryItemId == req.InventoryItemId);
-            if (existing != null) return BadRequest("Ingredient already added to this product");
-
-            var ingredient = new ProductIngredient
-            {
-                ProductId = productId,
-                InventoryItemId = req.InventoryItemId,
-                QuantityRequired = req.QuantityRequired
-            };
-
-            _context.ProductIngredients.Add(ingredient);
-            await _context.SaveChangesAsync();
-
+            await _context.CallAsync("usp_add_product_ingredient", productId, req.InventoryItemId, req.QuantityRequired);
             return Ok(new { message = "Ingredient added to recipe" });
         }
 
+        // SP: usp_remove_product_ingredient
         [HttpDelete("products/{productId}/ingredients/{ingredientId}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> RemoveProductIngredient(int productId, int ingredientId)
         {
-            var ingredient = await _context.ProductIngredients.FirstOrDefaultAsync(i => i.Id == ingredientId && i.ProductId == productId);
-            if (ingredient == null) return NotFound();
-
-            _context.ProductIngredients.Remove(ingredient);
-            await _context.SaveChangesAsync();
-
+            await _context.CallAsync("usp_remove_product_ingredient", productId, ingredientId);
             return Ok(new { message = "Ingredient removed from recipe" });
         }
 
-
+        // SP: usp_add_product (also writes the "Add" archive entry)
         [HttpPost("products")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> AddProduct([FromBody] CreateProductRequest req)
         {
-            var product = new Product
-            {
-                Name = req.Name,
-                CategoryName = req.CategoryName,
-                Price = req.Price,
-                ImageUrl = req.ImageUrl,
-                Description = req.Description,
-                IsAvailable = true
-            };
-            _context.Products.Add(product);
-            await LogAudit("Add", product.Name, $"Added to {product.CategoryName} at ₱{product.Price:F2}");
-            await _context.SaveChangesAsync();
-            return Ok(new { message = "Product added successfully", id = product.Id });
+            var result = await _context.CallAsync("usp_add_product",
+                req.Name, req.CategoryName, req.Price, req.ImageUrl, req.Description, CurrentDisplayName());
+            return Ok(new { message = "Product added successfully", id = (int)result["p_product_id"]! });
         }
 
+        // SP: usp_update_product (also writes the "Edit" archive entry)
         [HttpPut("products/{id}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> UpdateProduct(int id, [FromBody] UpdateProductRequest req)
         {
-            var p = await _context.Products.FindAsync(id);
-            if (p == null) return NotFound();
-            p.Name = req.Name;
-            p.CategoryName = req.CategoryName;
-            p.Price = req.Price;
-            p.IsAvailable = req.IsAvailable;
-            p.Description = req.Description;
-            p.ImageUrl = req.ImageUrl;
-            await LogAudit("Edit", p.Name, "Details updated");
-            await _context.SaveChangesAsync();
+            await _context.CallAsync("usp_update_product",
+                id, req.Name, req.CategoryName, req.Price, req.IsAvailable, req.Description, req.ImageUrl, CurrentDisplayName());
             return Ok(new { message = "Product updated" });
         }
 
+        // SP: usp_remove_product (soft delete + "Remove" archive entry)
         [HttpDelete("products/{id}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> RemoveProduct(int id)
         {
-            var p = await _context.Products.FindAsync(id);
-            if (p == null) return NotFound();
-            p.IsAvailable = false;
-            await LogAudit("Remove", p.Name, "Soft deleted from menu");
-            await _context.SaveChangesAsync();
+            await _context.CallAsync("usp_remove_product", id, CurrentDisplayName());
             return Ok(new { message = "Product removed" });
         }
 
@@ -658,25 +494,21 @@ namespace CafeMarahuyo.Api.Controllers
             return Ok(await _context.SizeModifiers.OrderBy(s => s.SortOrder).ToListAsync());
         }
 
+        // SP: usp_update_size_price
         [HttpPut("size-modifiers/{id}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> UpdateSizeModifier(int id, [FromBody] UpdateSizeModifierRequest req)
         {
-            var s = await _context.SizeModifiers.FindAsync(id);
-            if (s == null) return NotFound();
-            s.PriceModifier = req.PriceModifier;
-            await _context.SaveChangesAsync();
+            await _context.CallAsync("usp_update_size_price", id, req.PriceModifier);
             return Ok(new { message = "Size price updated" });
         }
 
+        // SP: usp_toggle_size_modifier
         [HttpPatch("size-modifiers/{id}/toggle")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> ToggleSizeModifier(int id)
         {
-            var s = await _context.SizeModifiers.FindAsync(id);
-            if (s == null) return NotFound();
-            s.IsActive = !s.IsActive;
-            await _context.SaveChangesAsync();
+            await _context.CallAsync("usp_toggle_size_modifier", id);
             return Ok(new { message = "Size visibility toggled" });
         }
 
@@ -687,65 +519,49 @@ namespace CafeMarahuyo.Api.Controllers
             return Ok(await _context.AddOns.OrderBy(a => a.Category).ThenBy(a => a.SortOrder).ToListAsync());
         }
 
+        // SP: usp_add_addon
         [HttpPost("addons")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> CreateAddOn([FromBody] CreateAddOnRequest req)
         {
-            var maxSort = await _context.AddOns.Where(a => a.Category == req.Category).MaxAsync(a => (int?)a.SortOrder) ?? 0;
-            var a = new AddOn { Category = req.Category, Name = req.Name, Price = req.Price, SortOrder = maxSort + 1 };
-            _context.AddOns.Add(a);
-            await _context.SaveChangesAsync();
-            return Ok(a);
+            var result = await _context.CallAsync("usp_add_addon", req.Category, req.Name, req.Price);
+            var newId = (int)result["p_addon_id"]!;
+            return Ok(await _context.AddOns.FirstAsync(a => a.Id == newId));
         }
 
+        // SP: usp_update_addon
         [HttpPut("addons/{id}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> UpdateAddOn(int id, [FromBody] UpdateAddOnRequest req)
         {
-            var a = await _context.AddOns.FindAsync(id);
-            if (a == null) return NotFound();
-            a.Category = req.Category;
-            a.Name = req.Name;
-            a.Price = req.Price;
-            await _context.SaveChangesAsync();
+            await _context.CallAsync("usp_update_addon", id, req.Category, req.Name, req.Price);
             return Ok(new { message = "Add-on updated" });
         }
 
+        // SP: usp_toggle_addon
         [HttpPatch("addons/{id}/toggle")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> ToggleAddOn(int id)
         {
-            var a = await _context.AddOns.FindAsync(id);
-            if (a == null) return NotFound();
-            a.IsActive = !a.IsActive;
-            await _context.SaveChangesAsync();
+            await _context.CallAsync("usp_toggle_addon", id);
             return Ok(new { message = "Add-on toggled" });
         }
 
+        // SP: usp_delete_addon
         [HttpDelete("addons/{id}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> DeleteAddOn(int id)
         {
-            var a = await _context.AddOns.FindAsync(id);
-            if (a == null) return NotFound();
-            _context.AddOns.Remove(a);
-            await _context.SaveChangesAsync();
+            await _context.CallAsync("usp_delete_addon", id);
             return Ok(new { message = "Add-on deleted" });
         }
 
+        // SP: usp_update_pos_settings (UPSERT of tax_rate and receipt_footer)
         [HttpPut("settings")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> UpdateSettings([FromBody] UpdatePosSettingsRequest req)
         {
-            var taxSetting = await _context.PosSettings.FirstOrDefaultAsync(s => s.Key == "tax_rate");
-            if (taxSetting == null) { taxSetting = new PosSettings { Key = "tax_rate" }; _context.PosSettings.Add(taxSetting); }
-            taxSetting.Value = req.TaxRate.ToString();
-
-            var footerSetting = await _context.PosSettings.FirstOrDefaultAsync(s => s.Key == "receipt_footer");
-            if (footerSetting == null) { footerSetting = new PosSettings { Key = "receipt_footer" }; _context.PosSettings.Add(footerSetting); }
-            footerSetting.Value = req.ReceiptFooter;
-
-            await _context.SaveChangesAsync();
+            await _context.CallAsync("usp_update_pos_settings", req.TaxRate, req.ReceiptFooter);
             return Ok(new { message = "Settings updated" });
         }
 
@@ -765,25 +581,14 @@ namespace CafeMarahuyo.Api.Controllers
             }));
         }
 
-        private async Task LogAudit(string action, string productName, string details)
-        {
-            var cashierName = User.FindFirstValue("displayName") ?? "Unknown";
-            _context.ProductArchives.Add(new ProductArchive
-            {
-                Action = action,
-                ProductName = productName,
-                PerformedBy = cashierName,
-                Details = details
-            });
-        }
-
         // ==========================================
         // 4. WEBHOOKS
         // ==========================================
 
+        // SP: usp_update_payment_status
         [HttpPost("xendit-webhook")]
         [AllowAnonymous]
-        public async Task<IActionResult> XenditWebhook([FromBody] System.Text.Json.JsonElement payload)
+        public async Task<IActionResult> XenditWebhook([FromBody] JsonElement payload)
         {
             try
             {
@@ -793,21 +598,7 @@ namespace CafeMarahuyo.Api.Controllers
 
                 if (string.IsNullOrEmpty(externalId)) return BadRequest();
 
-                var order = await _context.Orders.FirstOrDefaultAsync(o => o.OrderNumber == externalId);
-                if (order != null)
-                {
-                    if (status == "PAID" || status == "SETTLED")
-                    {
-                        order.PaymentStatus = "Completed";
-                        await _context.SaveChangesAsync();
-                    }
-                    else if (status == "EXPIRED")
-                    {
-                        order.PaymentStatus = "Expired";
-                        await _context.SaveChangesAsync();
-                    }
-                }
-
+                await _context.CallAsync("usp_update_payment_status", externalId, status);
                 return Ok();
             }
             catch (Exception ex)

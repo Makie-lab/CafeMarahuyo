@@ -2,11 +2,9 @@ using System.Threading.Tasks;
 using CafeMarahuyo.Shared.Auth;
 using CafeMarahuyo.Shared.Data;
 using CafeMarahuyo.Shared.DTOs;
-using CafeMarahuyo.Shared.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using BCrypt.Net;
 using System.Security.Claims;
 using System.Linq;
 
@@ -31,6 +29,7 @@ namespace CafeMarahuyo.Api.Controllers
             if (string.IsNullOrEmpty(req.Username) || string.IsNullOrEmpty(req.Password))
                 return BadRequest(new { error = "Username and password are required" });
 
+            // The password hash is needed to check the password, so login reads the users table directly.
             var user = await _context.Users.FirstOrDefaultAsync(u => u.Username == req.Username);
             if (user == null)
                 return Unauthorized(new { error = "Invalid credentials" });
@@ -72,11 +71,12 @@ namespace CafeMarahuyo.Api.Controllers
             });
         }
 
+        // VIEW: vw_users (no password hash)
         [HttpGet("users")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> GetUsers()
         {
-            var users = await _context.Users
+            var users = await _context.VwUsers
                 .OrderByDescending(u => u.CreatedAt)
                 .Select(u => new UserDto
                 {
@@ -91,24 +91,17 @@ namespace CafeMarahuyo.Api.Controllers
             return Ok(users);
         }
 
+        // SP: usp_delete_user (not found / cannot delete yourself / user has inventory logs)
         [HttpDelete("users/{id}")]
         [Authorize(Roles = "admin")]
         public async Task<IActionResult> DeleteUser(int id)
         {
-            var user = await _context.Users.FindAsync(id);
-            if (user == null)
-                return NotFound(new { error = "User not found" });
-
-            // Prevent deleting yourself
-            var currentUserIdStr = User.FindFirstValue("id");
-            if (currentUserIdStr != null && int.Parse(currentUserIdStr) == id)
-                return BadRequest(new { error = "Cannot delete your own account" });
-
-            _context.Users.Remove(user);
-            await _context.SaveChangesAsync();
+            var currentUserId = int.Parse(User.FindFirstValue("id")!);
+            await _context.CallAsync("usp_delete_user", id, currentUserId);
             return Ok(new { message = "User deleted successfully" });
         }
 
+        // SP: usp_register_user
         [HttpPost("register")]
         public async Task<IActionResult> Register([FromBody] RegisterRequest req)
         {
@@ -130,27 +123,16 @@ namespace CafeMarahuyo.Api.Controllers
                 }
             }
 
-            var existing = await _context.Users.AnyAsync(u => u.Username == req.Username);
-            if (existing)
-                return Conflict(new { error = "Username already exists" });
-
-            var user = new User
-            {
-                Username = req.Username,
-                PasswordHash = BCrypt.Net.BCrypt.HashPassword(req.Password),
-                DisplayName = req.DisplayName,
-                Role = role
-            };
-
-            _context.Users.Add(user);
-            await _context.SaveChangesAsync();
+            // The password is hashed here, so the database only stores the BCrypt hash.
+            var passwordHash = BCrypt.Net.BCrypt.HashPassword(req.Password);
+            var result = await _context.CallAsync("usp_register_user", req.Username, passwordHash, req.DisplayName, role);
 
             return StatusCode(201, new
             {
-                id = user.Id,
-                username = user.Username,
-                displayName = user.DisplayName,
-                role = user.Role
+                id = (int)result["p_user_id"]!,
+                username = req.Username,
+                displayName = req.DisplayName,
+                role
             });
         }
     }

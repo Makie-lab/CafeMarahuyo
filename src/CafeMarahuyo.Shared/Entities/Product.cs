@@ -17,6 +17,7 @@ namespace CafeMarahuyo.Shared.Entities
         public string Name { get; set; } = string.Empty;
 
         [Required]
+        [MaxLength(100)]
         [Column("category_name")]
         public string CategoryName { get; set; } = string.Empty;
 

@@ -14,7 +14,7 @@ function initAuth() {
         return;
     }
     const user = JSON.parse(userJson);
-    const isAdmin = ['admin', 'Inventory Manager', 'POS Manager'].includes(user.role);
+    const isAdmin = user.role === 'admin'; // the menu API only accepts admins
     
     if (!isAdmin) {
         window.location.href = 'index.html';
@@ -50,6 +50,16 @@ async function fetchWithAuth(url, options = {}) {
     const res = await fetch(url, options);
     if (res.status === 401) { logout(); throw new Error("Unauthorized"); }
     return res;
+}
+
+// Shows the message sent by the server (for example a stored procedure or CHECK constraint error).
+async function showServerError(res, fallback = 'Request failed') {
+    let message = fallback;
+    try {
+        const data = await res.json();
+        if (data && data.error) message = data.error;
+    } catch (e) { /* response had no JSON body */ }
+    showToast(message, true);
 }
 
 function switchTab(tabId, el) {
@@ -151,9 +161,11 @@ async function saveProduct(id) {
             req.isAvailable = document.getElementById('m-prod-avail').checked;
             const res = await fetchWithAuth(`/api/orders/products/${id}`, { method: 'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(req)});
             if (res.ok) { showToast("Updated!"); closeAdminModal(); fetchProducts(); }
+            else await showServerError(res, 'Failed to update product');
         } else {
             const res = await fetchWithAuth(`/api/orders/products`, { method: 'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(req)});
             if (res.ok) { showToast("Created!"); closeAdminModal(); fetchProducts(); }
+            else await showServerError(res, 'Failed to create product');
         }
     } catch (err) {
         showToast(err.message || 'Failed to save product', true);
@@ -167,6 +179,7 @@ async function deleteProduct(id) {
     if(!confirm("Are you sure you want to remove this product? It will just be hidden from the POS.")) return;
     const res = await fetchWithAuth(`/api/orders/products/${id}`, { method: 'DELETE' });
     if(res.ok) { showToast("Removed!"); fetchProducts(); }
+    else await showServerError(res, 'Failed to remove product');
 }
 
 // ========================== SIZES ==========================
@@ -209,6 +222,7 @@ function openSizeModal(id) {
             const p = parseFloat(document.getElementById('m-size-price').value) || 0;
             const res = await fetchWithAuth(`/api/orders/size-modifiers/${id}`, { method: 'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({priceModifier: p})});
             if(res.ok) { showToast("Saved"); closeAdminModal(); fetchSizes(); }
+            else await showServerError(res, 'Failed to save size');
         } finally {
             btn.disabled = false;
         }
@@ -278,6 +292,7 @@ function openAddonModal(id = null) {
             const url = id ? `/api/orders/addons/${id}` : `/api/orders/addons`;
             const res = await fetchWithAuth(url, { method, headers:{'Content-Type':'application/json'}, body: JSON.stringify(req)});
             if(res.ok) { showToast("Saved"); closeAdminModal(); fetchAddons(); }
+            else await showServerError(res, 'Failed to save add-on');
         } finally {
             btn.disabled = false;
         }
@@ -294,6 +309,7 @@ async function deleteAddon(id) {
     if(!confirm("Delete this add-on permanently?")) return;
     const res = await fetchWithAuth(`/api/orders/addons/${id}`, { method: 'DELETE' });
     if(res.ok) { showToast("Deleted"); fetchAddons(); }
+    else await showServerError(res, 'Failed to delete add-on');
 }
 
 // ========================== SETTINGS ==========================
@@ -317,6 +333,7 @@ async function saveSettings() {
         };
         const res = await fetchWithAuth('/api/orders/settings', { method: 'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(req) });
         if (res.ok) showToast("Settings saved!");
+        else await showServerError(res, 'Failed to save settings');
     } finally {
         if (btn) btn.disabled = false;
     }
@@ -324,7 +341,7 @@ async function saveSettings() {
 
 // ========================== AUDIT LOGS ==========================
 async function fetchAuditLogs() {
-    const res = await fetchWithAuth('/api/orders/products/audit');
+    const res = await fetchWithAuth('/api/orders/products/archives');
     if (res.ok) {
         allLogs = await res.json();
         document.getElementById('audit-tbody').innerHTML = allLogs.map(l => `

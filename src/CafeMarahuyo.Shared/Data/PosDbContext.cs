@@ -1,6 +1,7 @@
 using System;
 using Microsoft.EntityFrameworkCore;
 using CafeMarahuyo.Shared.Entities;
+using CafeMarahuyo.Shared.Views;
 
 namespace CafeMarahuyo.Shared.Data
 {
@@ -20,9 +21,31 @@ namespace CafeMarahuyo.Shared.Data
         public DbSet<PosSettings> PosSettings { get; set; } = null!;
         public DbSet<ProductIngredient> ProductIngredients { get; set; } = null!;
 
+        // Read-only database VIEWS (created by Database/02_views.sql)
+        public DbSet<VwAvailableProduct> VwAvailableProducts { get; set; } = null!;
+        public DbSet<VwActivePromo> VwActivePromos { get; set; } = null!;
+        public DbSet<VwProductRecipe> VwProductRecipes { get; set; } = null!;
+        public DbSet<VwOrderLine> VwOrderLines { get; set; } = null!;
+        public DbSet<VwOrderSummary> VwOrderSummary { get; set; } = null!;
+        public DbSet<VwDailySales> VwDailySales { get; set; } = null!;
+
+        protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+        {
+            // Money and amounts are decimal(10,2): up to 99,999,999.99 with 2 decimal places.
+            configurationBuilder.Properties<decimal>().HaveColumnType("decimal(10,2)");
+        }
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
-            // Configure Date converter for SQLite (which doesn't support DateTime natively in some contexts)
+            // Views (no primary key, read-only)
+            modelBuilder.Entity<VwAvailableProduct>().HasNoKey().ToView("vw_available_products");
+            modelBuilder.Entity<VwActivePromo>().HasNoKey().ToView("vw_active_promos");
+            modelBuilder.Entity<VwProductRecipe>().HasNoKey().ToView("vw_product_recipes");
+            modelBuilder.Entity<VwOrderLine>().HasNoKey().ToView("vw_order_lines");
+            modelBuilder.Entity<VwOrderSummary>().HasNoKey().ToView("vw_order_summary");
+            modelBuilder.Entity<VwDailySales>().HasNoKey().ToView("vw_daily_sales");
+
+            // Dates are saved in UTC. SQL Server's datetime2 has no time zone, so mark them as UTC when they are read.
             var dateTimeConverter = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime>(
                 v => v.ToUniversalTime(),
                 v => DateTime.SpecifyKind(v, DateTimeKind.Utc));

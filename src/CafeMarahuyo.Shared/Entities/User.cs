@@ -27,7 +27,7 @@ namespace CafeMarahuyo.Shared.Entities
         public string DisplayName { get; set; } = string.Empty;
 
         [Required]
-        [MaxLength(10)]
+        [MaxLength(20)] // must fit "Inventory Manager" (17 characters)
         [Column("role")]
         public string Role { get; set; } = "staff";
 

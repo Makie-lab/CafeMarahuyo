@@ -3,18 +3,23 @@ using System.Linq;
 using System.Threading.Tasks;
 using CafeMarahuyo.Shared.Data;
 using CafeMarahuyo.Shared.DTOs;
+using CafeMarahuyo.Shared.Views;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using System.Text;
 
 namespace CafeMarahuyo.Api.Controllers
 {
+    /// <summary>
+    /// Stock movement log (read-only). Both endpoints read the view vw_transaction_history,
+    /// which joins transactions + inventory_items + categories + users.
+    /// </summary>
     [ApiController]
     [Route("api/transactions")]
     [Authorize]
     public class TransactionsController : ControllerBase
     {
+        private static readonly TimeZoneInfo PhTime = TimeZoneInfo.CreateCustomTimeZone("PH", TimeSpan.FromHours(8), "PH", "PH");
         private readonly CafeDbContext _context;
 
         public TransactionsController(CafeDbContext context)
@@ -22,6 +27,7 @@ namespace CafeMarahuyo.Api.Controllers
             _context = context;
         }
 
+        // VIEW: vw_transaction_history
         [HttpGet]
         public async Task<IActionResult> GetTransactions(
             [FromQuery] string? item_id, 
@@ -32,10 +38,7 @@ namespace CafeMarahuyo.Api.Controllers
             [FromQuery] int page = 1, 
             [FromQuery] int limit = 25)
         {
-            var query = _context.Transactions
-                .Include(t => t.Item).ThenInclude(i => i!.Category)
-                .Include(t => t.User)
-                .AsQueryable();
+            var query = _context.VwTransactionHistory.AsQueryable();
 
             if (!string.IsNullOrEmpty(item_id) && int.TryParse(item_id, out int parsedItemId))
             {
@@ -44,7 +47,7 @@ namespace CafeMarahuyo.Api.Controllers
 
             if (!string.IsNullOrEmpty(category) && category != "all" && int.TryParse(category, out int parsedCategoryId))
             {
-                query = query.Where(t => t.Item!.CategoryId == parsedCategoryId);
+                query = query.Where(t => t.CategoryId == parsedCategoryId);
             }
 
             if (!string.IsNullOrEmpty(type) && type != "all")
@@ -73,28 +76,9 @@ namespace CafeMarahuyo.Api.Controllers
                 .Take(limit)
                 .ToListAsync();
 
-            var dtos = transactions.Select(t => new TransactionDto
-            {
-                Id = t.Id,
-                ItemId = t.ItemId,
-                Type = t.Type,
-                Quantity = t.Quantity,
-                PreviousQuantity = t.PreviousQuantity,
-                NewQuantity = t.NewQuantity,
-                ExpirationDate = t.ExpirationDate?.ToString("yyyy-MM-dd"),
-                Notes = t.Notes,
-                PerformedBy = t.PerformedBy,
-                CreatedAt = t.CreatedAt,
-                ItemName = t.Item?.Name ?? "",
-                ItemUnit = t.Item?.Unit ?? "",
-                CategoryName = t.Item?.Category?.Name ?? "",
-                CategoryIcon = t.Item?.Category?.Icon ?? "",
-                PerformedByName = t.User?.DisplayName ?? ""
-            }).ToList();
-
             return Ok(new TransactionListResponse
             {
-                Transactions = dtos,
+                Transactions = transactions.Select(ToDto).ToList(),
                 Pagination = new PaginationDto
                 {
                     Page = page,
@@ -105,6 +89,7 @@ namespace CafeMarahuyo.Api.Controllers
             });
         }
 
+        // VIEW: vw_transaction_history
         [HttpGet("export/excel")]
         public async Task<IActionResult> ExportExcel(
             [FromQuery] string? category, 
@@ -112,14 +97,11 @@ namespace CafeMarahuyo.Api.Controllers
             [FromQuery] string? date_from, 
             [FromQuery] string? date_to)
         {
-            var query = _context.Transactions
-                .Include(t => t.Item).ThenInclude(i => i!.Category)
-                .Include(t => t.User)
-                .AsQueryable();
+            var query = _context.VwTransactionHistory.AsQueryable();
 
             if (!string.IsNullOrEmpty(category) && category != "all" && int.TryParse(category, out int parsedCategoryId))
             {
-                query = query.Where(t => t.Item!.CategoryId == parsedCategoryId);
+                query = query.Where(t => t.CategoryId == parsedCategoryId);
             }
             if (!string.IsNullOrEmpty(type) && type != "all")
             {
@@ -129,13 +111,13 @@ namespace CafeMarahuyo.Api.Controllers
 
             if (!string.IsNullOrEmpty(date_from) && DateTime.TryParse(date_from, out var dtFrom))
             {
-                dtFrom = TimeZoneInfo.ConvertTimeToUtc(dtFrom, TimeZoneInfo.CreateCustomTimeZone("PH", TimeSpan.FromHours(8), "PH", "PH"));
+                dtFrom = TimeZoneInfo.ConvertTimeToUtc(dtFrom, PhTime);
                 query = query.Where(t => t.CreatedAt >= dtFrom);
                 filename += $"_from_{date_from}";
             }
             if (!string.IsNullOrEmpty(date_to) && DateTime.TryParse(date_to, out var dtTo))
             {
-                dtTo = TimeZoneInfo.ConvertTimeToUtc(dtTo.Date.AddDays(1).AddTicks(-1), TimeZoneInfo.CreateCustomTimeZone("PH", TimeSpan.FromHours(8), "PH", "PH"));
+                dtTo = TimeZoneInfo.ConvertTimeToUtc(dtTo.Date.AddDays(1).AddTicks(-1), PhTime);
                 query = query.Where(t => t.CreatedAt <= dtTo);
                 filename += $"_to_{date_to}";
             }
@@ -169,8 +151,8 @@ namespace CafeMarahuyo.Api.Controllers
             {
                 ws.Cell(row, 1).Value = t.Id;
                 ws.Cell(row, 2).Value = t.CreatedAt.AddHours(8).ToString("yyyy-MM-dd HH:mm:ss");
-                ws.Cell(row, 3).Value = t.Item?.Name;
-                ws.Cell(row, 4).Value = t.Item?.Category?.Name;
+                ws.Cell(row, 3).Value = t.ItemName;
+                ws.Cell(row, 4).Value = t.CategoryName;
                 ws.Cell(row, 5).Value = t.Type;
                 
                 if (t.Type == "stock_in")
@@ -183,11 +165,11 @@ namespace CafeMarahuyo.Api.Controllers
                 }
 
                 ws.Cell(row, 6).Value = t.Quantity;
-                ws.Cell(row, 7).Value = t.Item?.Unit;
+                ws.Cell(row, 7).Value = t.ItemUnit;
                 ws.Cell(row, 8).Value = t.PreviousQuantity;
                 ws.Cell(row, 9).Value = t.NewQuantity;
                 ws.Cell(row, 10).Value = t.Notes;
-                ws.Cell(row, 11).Value = t.User?.DisplayName;
+                ws.Cell(row, 11).Value = t.PerformedByName;
 
                 row++;
             }
@@ -196,10 +178,28 @@ namespace CafeMarahuyo.Api.Controllers
 
             using var stream = new System.IO.MemoryStream();
             workbook.SaveAs(stream);
-            var content = stream.ToArray();
 
-            Response.Headers.Add("Content-Disposition", $"attachment; filename={filename}");
-            return File(content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            Response.Headers.Append("Content-Disposition", $"attachment; filename={filename}");
+            return File(stream.ToArray(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         }
+
+        private static TransactionDto ToDto(VwTransactionHistory t) => new()
+        {
+            Id = t.Id,
+            ItemId = t.ItemId,
+            Type = t.Type,
+            Quantity = t.Quantity,
+            PreviousQuantity = t.PreviousQuantity,
+            NewQuantity = t.NewQuantity,
+            ExpirationDate = t.ExpirationDate?.ToString("yyyy-MM-dd"),
+            Notes = t.Notes,
+            PerformedBy = t.PerformedBy,
+            CreatedAt = t.CreatedAt,
+            ItemName = t.ItemName,
+            ItemUnit = t.ItemUnit,
+            CategoryName = t.CategoryName,
+            CategoryIcon = t.CategoryIcon ?? "",
+            PerformedByName = t.PerformedByName
+        };
     }
 }

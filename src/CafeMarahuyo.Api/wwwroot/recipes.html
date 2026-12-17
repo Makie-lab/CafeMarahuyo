@@ -168,7 +168,7 @@
 
         async function loadInventoryItems() {
             try {
-                const data = await apiFetch('/inventory');
+                const data = await apiFetch('/inventory?limit=1000');
                 allInventoryItems = data.items || [];
                 
                 const select = document.getElementById('ingredient-select');

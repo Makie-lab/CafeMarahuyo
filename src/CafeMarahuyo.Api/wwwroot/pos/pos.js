@@ -37,7 +37,7 @@ function initAuth() {
     const cashierEl = document.getElementById('cashier-name');
     if (cashierEl) cashierEl.textContent = user.displayName;
 
-    const isAdmin = ['admin', 'Inventory Manager', 'POS Manager'].includes(user.role);
+    const isAdmin = user.role === 'admin'; // Menu Management is admin-only in the API
     const roleEl = document.getElementById('cashier-role');
     if (roleEl) roleEl.textContent = isAdmin ? 'POS Manager' : 'Cashier';
 
@@ -629,7 +629,7 @@ async function fetchAndShowReceipt(orderId) {
                     if (i.customizationsJson) {
                         try {
                             const addObjs = JSON.parse(i.customizationsJson);
-                            addObjs.forEach(a => mods.push(a.name));
+                            addObjs.forEach(a => mods.push(a.name || a.Name));
                         } catch(e){}
                     }
                     

@@ -36,9 +36,11 @@ namespace CafeMarahuyo.Shared.Entities
         [Column("promo_discount", TypeName = "decimal(10,2)")]
         public decimal PromoDiscount { get; set; } = 0;
 
+        [MaxLength(100)]
         [Column("cashier_name")]
         public string CashierName { get; set; } = "Unknown";
 
+        [MaxLength(20)]
         [Column("order_type")]
         public string OrderType { get; set; } = "Dine-in";  // "Dine-in" or "Takeout"
 
@@ -48,8 +50,9 @@ namespace CafeMarahuyo.Shared.Entities
         [Column("tax_amount", TypeName = "decimal(10,2)")]
         public decimal TaxAmount { get; set; }
 
+        [MaxLength(20)]
         [Column("discount_type")]
-        public string? DiscountType { get; set; }  // "percentage" or "fixed"
+        public string? DiscountType { get; set; }  // "percentage", "fixed" or "promo"
 
         [Column("discount_value", TypeName = "decimal(10,2)")]
         public decimal DiscountValue { get; set; }
