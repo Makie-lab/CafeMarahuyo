@@ -106,7 +106,7 @@ app/
   bin/               command-line tools (password reset)
 database/
   01_schema.sql      tables, constraints, indexes
-  02_procedures.sql  view, function and all stored procedures
+  02_procedures.sql  7 views, 2 functions and the 30 stored procedures
   03_security.sql    application login with EXECUTE permission only
   04_seed_users.sql  default accounts
   05_seed_demo.sql   demo data, created by calling the stored procedures
@@ -139,6 +139,18 @@ Stored procedures (all in `database/02_procedures.sql`):
 | Categories and suppliers | `usp_Lookup_Options`, `usp_Category_List`, `usp_Category_Save`, `usp_Category_Delete`, `usp_Supplier_List`, `usp_Supplier_Save`, `usp_Supplier_Delete` |
 | Dashboard and reports | `usp_Dashboard_Summary`, `usp_Dashboard_Trend`, `usp_Dashboard_Breakdown`, `usp_Dashboard_Attention`, `usp_Report_Inventory`, `usp_Report_Movements` |
 
+Views (also in `database/02_procedures.sql`). The app login cannot read them directly; the stored procedures read them:
+
+| View | One row per | Read by |
+|---|---|---|
+| `vw_ItemStock` | item, with stock value, next expiry and stock status | item list and details, dashboard, CSV inventory, `vw_CategorySummary` |
+| `vw_UserAccounts` | user account, without the password hash, with the lockout state | sign-in, current user, User accounts page |
+| `vw_CategorySummary` | category, with item count, stock value and items to reorder | Categories page, dashboard chart |
+| `vw_SupplierSummary` | supplier, with item count, last delivery and 30-day purchases | Suppliers page |
+| `vw_BatchStock` | batch that still has stock, with days to expiry | item page, expiry alerts |
+| `vw_MovementDetails` | stock movement, with item, category and user | movement log, CSV export, item history |
+| `vw_DailyItemMovement` | item per day: in, out, used, purchased and wasted | dashboard totals and trend, item chart |
+
 Business rules enforced in the database:
 
 - Quantity changes only through `usp_Stock_In` and `usp_Stock_Out`, inside a transaction with row locks, so two people recording at the same time cannot oversell stock.
@@ -146,6 +158,7 @@ Business rules enforced in the database:
 - Stock out takes from the batch that expires first, and records which batches were used.
 - Items are archived instead of deleted; an item must be at zero stock before it can be archived. Categories and suppliers in use cannot be deleted.
 - At least one active administrator must remain, and users cannot change their own role.
+- CHECK constraints repeat the main rules, so the data stays correct even if it is changed outside the app. For example, each movement type has its own list of reasons, and the quantity after a movement must equal the quantity before plus or minus the quantity moved.
 
 The setup scripts are safe to run again. `docker compose up` re-applies them on every start, which also updates stored procedures after you edit `02_procedures.sql`.
 

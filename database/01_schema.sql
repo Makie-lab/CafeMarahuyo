@@ -189,5 +189,63 @@ CREATE TABLE dbo.StockMovementBatches
 );
 GO
 
+/* ---------------------------------------------------------------------
+   More CHECK and DEFAULT constraints. They are added with ALTER TABLE so
+   that a database created before these rules gets them too; each one is
+   added only if it does not exist yet. The stored procedures check the
+   same rules first and show a clear message. These constraints make sure
+   that no other program or script can store data that breaks them.
+   --------------------------------------------------------------------- */
+IF OBJECT_ID(N'dbo.CK_Users_Username', N'C') IS NULL
+    ALTER TABLE dbo.Users ADD CONSTRAINT CK_Users_Username CHECK (LEN(Username) >= 3);
+IF OBJECT_ID(N'dbo.CK_Users_FailedLoginCount', N'C') IS NULL
+    ALTER TABLE dbo.Users ADD CONSTRAINT CK_Users_FailedLoginCount CHECK (FailedLoginCount >= 0);
+
+-- A colour is # followed by 6 hexadecimal digits, for example #7C4A2D
+IF OBJECT_ID(N'dbo.CK_Categories_Color', N'C') IS NULL
+    ALTER TABLE dbo.Categories ADD CONSTRAINT CK_Categories_Color
+        CHECK (Color LIKE '#[0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F][0-9A-F]');
+
+IF OBJECT_ID(N'dbo.CK_Suppliers_Email', N'C') IS NULL
+    ALTER TABLE dbo.Suppliers ADD CONSTRAINT CK_Suppliers_Email
+        CHECK (Email IS NULL OR Email LIKE N'_%@_%._%');
+
+-- SKUs use letters, digits, dots, dashes and underscores only
+IF OBJECT_ID(N'dbo.CK_Items_Sku', N'C') IS NULL
+    ALTER TABLE dbo.Items ADD CONSTRAINT CK_Items_Sku CHECK (Sku <> '' AND Sku NOT LIKE '%[^A-Z0-9._-]%');
+IF OBJECT_ID(N'dbo.CK_Items_Name', N'C') IS NULL
+    ALTER TABLE dbo.Items ADD CONSTRAINT CK_Items_Name CHECK (LEN(Name) > 0);
+IF OBJECT_ID(N'dbo.CK_Items_Unit', N'C') IS NULL
+    ALTER TABLE dbo.Items ADD CONSTRAINT CK_Items_Unit CHECK (LEN(Unit) > 0);
+
+IF OBJECT_ID(N'dbo.DF_StockBatches_ReceivedAt', N'D') IS NULL
+    ALTER TABLE dbo.StockBatches ADD CONSTRAINT DF_StockBatches_ReceivedAt
+        DEFAULT (CONVERT(DATETIME2(0), SWITCHOFFSET(SYSDATETIMEOFFSET(), '+08:00'))) FOR ReceivedAt;
+IF OBJECT_ID(N'dbo.CK_StockBatches_Expiry', N'C') IS NULL
+    ALTER TABLE dbo.StockBatches ADD CONSTRAINT CK_StockBatches_Expiry
+        CHECK (ExpirationDate IS NULL OR ExpirationDate >= CAST(ReceivedAt AS DATE));
+
+IF OBJECT_ID(N'dbo.DF_StockMovements_MovementDate', N'D') IS NULL
+    ALTER TABLE dbo.StockMovements ADD CONSTRAINT DF_StockMovements_MovementDate
+        DEFAULT (CONVERT(DATETIME2(0), SWITCHOFFSET(SYSDATETIMEOFFSET(), '+08:00'))) FOR MovementDate;
+-- Each movement type has its own list of reasons
+IF OBJECT_ID(N'dbo.CK_StockMovements_Reason', N'C') IS NULL
+    ALTER TABLE dbo.StockMovements ADD CONSTRAINT CK_StockMovements_Reason
+        CHECK ((MovementType = 'IN'  AND Reason IN (N'purchase', N'opening', N'return', N'adjustment'))
+            OR (MovementType = 'OUT' AND Reason IN (N'used', N'sold', N'spoiled', N'expired', N'damaged',
+                                                    N'adjustment', N'returned')));
+-- The quantity after a movement is the quantity before, plus (IN) or minus (OUT) the quantity moved
+IF OBJECT_ID(N'dbo.CK_StockMovements_Balance', N'C') IS NULL
+    ALTER TABLE dbo.StockMovements ADD CONSTRAINT CK_StockMovements_Balance
+        CHECK (QuantityBefore >= 0 AND QuantityAfter >= 0
+               AND QuantityAfter = CASE MovementType WHEN 'IN' THEN QuantityBefore + Quantity
+                                                     ELSE QuantityBefore - Quantity END);
+IF OBJECT_ID(N'dbo.CK_StockMovements_Cost', N'C') IS NULL
+    ALTER TABLE dbo.StockMovements ADD CONSTRAINT CK_StockMovements_Cost CHECK (UnitCost >= 0 AND TotalCost >= 0);
+
+IF OBJECT_ID(N'dbo.CK_SMB_UnitCost', N'C') IS NULL
+    ALTER TABLE dbo.StockMovementBatches ADD CONSTRAINT CK_SMB_UnitCost CHECK (UnitCost >= 0);
+GO
+
 PRINT 'Schema ready.';
 GO

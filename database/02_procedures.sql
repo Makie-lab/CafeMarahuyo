@@ -9,6 +9,11 @@
      * stock outs consume batches First-Expired-First-Out (FEFO)
      * every change is written to dbo.StockMovements (audit trail)
 
+   The procedures that list or report data read it through the 7 views
+   below (vw_...). A procedure may read a view even though the app login
+   has no SELECT permission, because the procedure and the view have the
+   same owner (dbo); SQL Server calls this ownership chaining.
+
    Error numbers 50000-50999 carry user-facing messages; the PHP layer
    shows them as-is. Re-running this script is safe (CREATE OR ALTER).
    ===================================================================== */
@@ -23,7 +28,9 @@ GO
    ===================================================================== */
 
 /* Current stock position of every item, with value and expiry info.
-   Stock value uses the cost of each remaining batch (FIFO valuation). */
+   Stock value uses the cost of each remaining batch (FIFO valuation).
+   Used by: usp_Item_List, usp_Item_Options, usp_Item_Get, usp_Dashboard_Summary,
+   usp_Dashboard_Breakdown, usp_Dashboard_Attention, usp_Report_Inventory and vw_CategorySummary. */
 CREATE OR ALTER VIEW dbo.vw_ItemStock
 AS
 SELECT
@@ -90,23 +97,173 @@ RETURN
 );
 GO
 
+/* User accounts WITHOUT the password hash, with the lockout state
+   (5 wrong passwords lock an account for 15 minutes) and how many stock
+   movements each user recorded.
+   Used by: usp_User_GetForLogin, usp_User_GetById, usp_User_List. */
+CREATE OR ALTER VIEW dbo.vw_UserAccounts
+AS
+SELECT
+    u.UserId,
+    u.Username,
+    u.FullName,
+    u.Role,
+    u.IsActive,
+    u.LastLoginAt,
+    u.CreatedAt,
+    CAST(CASE WHEN u.LockoutUntil > t.Now THEN 1 ELSE 0 END AS BIT) AS IsLocked,
+    CASE WHEN u.LockoutUntil > t.Now THEN (DATEDIFF(SECOND, t.Now, u.LockoutUntil) + 59) / 60 ELSE 0 END AS LockoutMinutes,
+    (SELECT COUNT(*) FROM dbo.StockMovements AS m WHERE m.UserId = u.UserId) AS MovementCount
+FROM dbo.Users AS u
+CROSS JOIN (SELECT CONVERT(DATETIME2(0), SWITCHOFFSET(SYSDATETIMEOFFSET(), '+08:00')) AS Now) AS t;
+GO
+
+/* One row per category: number of active items, their stock value and
+   how many of them are low or out of stock.
+   Used by: usp_Category_List, usp_Dashboard_Breakdown. */
+CREATE OR ALTER VIEW dbo.vw_CategorySummary
+AS
+SELECT
+    c.CategoryId,
+    c.Name,
+    c.Description,
+    c.Color,
+    c.CreatedAt,
+    SUM(CASE WHEN v.ItemId IS NULL THEN 0 ELSE 1 END)                AS ItemCount,
+    CAST(SUM(ISNULL(v.StockValue, 0)) AS DECIMAL(16, 2))             AS StockValue,
+    SUM(CASE WHEN v.StockStatus IN ('low', 'out') THEN 1 ELSE 0 END) AS AttentionCount
+FROM dbo.Categories AS c
+LEFT JOIN dbo.vw_ItemStock AS v ON v.CategoryId = c.CategoryId AND v.IsArchived = 0
+GROUP BY c.CategoryId, c.Name, c.Description, c.Color, c.CreatedAt;
+GO
+
+/* One row per supplier: number of active items, date of the last delivery
+   and the value bought in the last 30 days.
+   Used by: usp_Supplier_List. */
+CREATE OR ALTER VIEW dbo.vw_SupplierSummary
+AS
+SELECT
+    s.SupplierId,
+    s.Name,
+    s.ContactPerson,
+    s.Phone,
+    s.Email,
+    s.Address,
+    s.IsActive,
+    s.CreatedAt,
+    (SELECT COUNT(*) FROM dbo.Items AS i WHERE i.SupplierId = s.SupplierId AND i.IsArchived = 0) AS ItemCount,
+    (SELECT MAX(b.ReceivedAt) FROM dbo.StockBatches AS b WHERE b.SupplierId = s.SupplierId) AS LastDeliveryAt,
+    (SELECT CAST(ISNULL(SUM(CAST(b.QuantityReceived AS DECIMAL(16, 2)) * b.UnitCost), 0) AS DECIMAL(16, 2))
+       FROM dbo.StockBatches AS b
+      WHERE b.SupplierId = s.SupplierId
+        AND b.ReceivedAt >= DATEADD(DAY, -30, CONVERT(DATETIME2(0), SWITCHOFFSET(SYSDATETIMEOFFSET(), '+08:00')))) AS Purchases30d
+FROM dbo.Suppliers AS s;
+GO
+
+/* Batches that still have stock, with the item, the supplier, the value
+   left and the number of days until the batch expires (NULL = no expiry).
+   Used by: usp_Item_Get (batch list), usp_Dashboard_Attention (expiry alerts). */
+CREATE OR ALTER VIEW dbo.vw_BatchStock
+AS
+SELECT
+    b.BatchId,
+    b.ItemId,
+    i.Sku,
+    i.Name          AS ItemName,
+    i.Unit,
+    i.IsArchived    AS ItemIsArchived,
+    b.SupplierId,
+    s.Name          AS SupplierName,
+    b.ReferenceNo,
+    b.QuantityReceived,
+    b.QuantityRemaining,
+    b.UnitCost,
+    CAST(CAST(b.QuantityRemaining AS DECIMAL(16, 2)) * b.UnitCost AS DECIMAL(16, 2)) AS RemainingValue,
+    b.ExpirationDate,
+    b.ReceivedAt,
+    DATEDIFF(DAY, t.Today, b.ExpirationDate) AS DaysToExpiry
+FROM dbo.StockBatches AS b
+JOIN dbo.Items AS i ON i.ItemId = b.ItemId
+LEFT JOIN dbo.Suppliers AS s ON s.SupplierId = b.SupplierId
+CROSS JOIN (SELECT CAST(SWITCHOFFSET(SYSDATETIMEOFFSET(), '+08:00') AS DATE) AS Today) AS t
+WHERE b.QuantityRemaining > 0;
+GO
+
+/* Every stock movement with the item, its category, the user who recorded
+   it and, for a stock in, the expiration date of the batch it created.
+   Used by: usp_Movement_List, usp_Report_Movements, usp_Item_Get (history). */
+CREATE OR ALTER VIEW dbo.vw_MovementDetails
+AS
+SELECT
+    m.MovementId,
+    m.MovementDate,
+    m.MovementType,
+    m.Reason,
+    m.Quantity,
+    m.UnitCost,
+    m.TotalCost,
+    m.QuantityBefore,
+    m.QuantityAfter,
+    m.ReferenceNo,
+    m.Notes,
+    m.BatchId,
+    m.ItemId,
+    i.Sku,
+    i.Name          AS ItemName,
+    i.Unit,
+    i.CategoryId,
+    c.Name          AS CategoryName,
+    c.Color         AS CategoryColor,
+    m.UserId,
+    u.FullName      AS UserName,
+    b.ExpirationDate
+FROM dbo.StockMovements AS m
+JOIN dbo.Items AS i      ON i.ItemId = m.ItemId
+JOIN dbo.Categories AS c ON c.CategoryId = i.CategoryId
+JOIN dbo.Users AS u      ON u.UserId = m.UserId
+LEFT JOIN dbo.StockBatches AS b ON b.BatchId = m.BatchId AND m.MovementType = 'IN';
+GO
+
+/* Stock movement totals per item per day: quantities in and out, and the
+   value used (used + sold), purchased and wasted (spoiled, expired, damaged).
+   Used by: usp_Item_Get (30-day chart), usp_Dashboard_Trend, usp_Dashboard_Summary. */
+CREATE OR ALTER VIEW dbo.vw_DailyItemMovement
+AS
+SELECT
+    m.ItemId,
+    CAST(m.MovementDate AS DATE) AS MovementDay,
+    SUM(CASE WHEN m.MovementType = 'IN'  THEN m.Quantity ELSE 0 END)  AS InQty,
+    SUM(CASE WHEN m.MovementType = 'OUT' THEN m.Quantity ELSE 0 END)  AS OutQty,
+    SUM(CASE WHEN m.MovementType = 'IN'  THEN m.TotalCost ELSE 0 END) AS InValue,
+    SUM(CASE WHEN m.MovementType = 'OUT' THEN m.TotalCost ELSE 0 END) AS OutValue,
+    SUM(CASE WHEN m.MovementType = 'OUT' AND m.Reason IN (N'used', N'sold') THEN m.TotalCost ELSE 0 END) AS UsedValue,
+    SUM(CASE WHEN m.MovementType = 'IN'  AND m.Reason = N'purchase' THEN m.TotalCost ELSE 0 END) AS PurchaseValue,
+    SUM(CASE WHEN m.MovementType = 'OUT' AND m.Reason IN (N'spoiled', N'expired', N'damaged') THEN m.TotalCost ELSE 0 END) AS WasteValue,
+    COUNT(*)                                                          AS MovementCount,
+    SUM(CASE WHEN m.MovementType = 'IN'  THEN 1 ELSE 0 END)           AS InCount,
+    SUM(CASE WHEN m.MovementType = 'OUT' THEN 1 ELSE 0 END)           AS OutCount
+FROM dbo.StockMovements AS m
+GROUP BY m.ItemId, CAST(m.MovementDate AS DATE);
+GO
+
 /* =====================================================================
    USERS & AUTHENTICATION
    ===================================================================== */
 
+/* Sign-in: the account, its password hash and its lockout state.
+   PHP compares the typed password with the hash (password_verify). */
 CREATE OR ALTER PROCEDURE dbo.usp_User_GetForLogin
     @Username NVARCHAR(50)
 AS
 BEGIN
     SET NOCOUNT ON;
-    DECLARE @Now DATETIME2(0) = dbo.fn_Now();
 
     SELECT
-        UserId, Username, FullName, Role, PasswordHash, IsActive,
-        CAST(CASE WHEN LockoutUntil > @Now THEN 1 ELSE 0 END AS BIT) AS IsLocked,
-        CASE WHEN LockoutUntil > @Now THEN (DATEDIFF(SECOND, @Now, LockoutUntil) + 59) / 60 ELSE 0 END AS LockoutMinutes
-    FROM dbo.Users
-    WHERE Username = LTRIM(RTRIM(@Username));
+        a.UserId, a.Username, a.FullName, a.Role, u.PasswordHash, a.IsActive,
+        a.IsLocked, a.LockoutMinutes
+    FROM dbo.vw_UserAccounts AS a
+    JOIN dbo.Users AS u ON u.UserId = a.UserId
+    WHERE a.Username = LTRIM(RTRIM(@Username));
 END
 GO
 
@@ -131,17 +288,21 @@ BEGIN
 END
 GO
 
+/* The signed-in user, read again on every request so that a disabled
+   account or a changed role takes effect at once. */
 CREATE OR ALTER PROCEDURE dbo.usp_User_GetById
     @UserId INT
 AS
 BEGIN
     SET NOCOUNT ON;
     SELECT UserId, Username, FullName, Role, IsActive, LastLoginAt
-    FROM dbo.Users
+    FROM dbo.vw_UserAccounts
     WHERE UserId = @UserId;
 END
 GO
 
+/* Password hash of an active user, to check the current password before
+   the user changes it. */
 CREATE OR ALTER PROCEDURE dbo.usp_User_GetPasswordHash
     @UserId INT
 AS
@@ -151,21 +312,20 @@ BEGIN
 END
 GO
 
+/* User Accounts page: active accounts first, then by role and name. */
 CREATE OR ALTER PROCEDURE dbo.usp_User_List
 AS
 BEGIN
     SET NOCOUNT ON;
-    DECLARE @Now DATETIME2(0) = dbo.fn_Now();
 
-    SELECT
-        u.UserId, u.Username, u.FullName, u.Role, u.IsActive, u.LastLoginAt, u.CreatedAt,
-        CAST(CASE WHEN u.LockoutUntil > @Now THEN 1 ELSE 0 END AS BIT) AS IsLocked,
-        (SELECT COUNT(*) FROM dbo.StockMovements AS m WHERE m.UserId = u.UserId) AS MovementCount
-    FROM dbo.Users AS u
-    ORDER BY u.IsActive DESC, CASE u.Role WHEN 'admin' THEN 1 WHEN 'manager' THEN 2 ELSE 3 END, u.FullName;
+    SELECT UserId, Username, FullName, Role, IsActive, LastLoginAt, CreatedAt, IsLocked, MovementCount
+    FROM dbo.vw_UserAccounts
+    ORDER BY IsActive DESC, CASE Role WHEN 'admin' THEN 1 WHEN 'manager' THEN 2 ELSE 3 END, FullName;
 END
 GO
 
+/* Creates an account. The password arrives already hashed by PHP (bcrypt),
+   so SQL Server never sees the plain password. Returns the new UserId. */
 CREATE OR ALTER PROCEDURE dbo.usp_User_Create
     @Username     NVARCHAR(50),
     @FullName     NVARCHAR(100),
@@ -196,6 +356,8 @@ BEGIN
 END
 GO
 
+/* Changes a user's name, role or active flag. Users cannot change their own
+   role or disable themselves, and at least one active administrator must remain. */
 CREATE OR ALTER PROCEDURE dbo.usp_User_Update
     @UserId      INT,
     @FullName    NVARCHAR(100),
@@ -265,19 +427,15 @@ BEGIN
 END
 GO
 
+/* Categories page: every category with its item count, stock value and
+   number of items that need reordering. */
 CREATE OR ALTER PROCEDURE dbo.usp_Category_List
 AS
 BEGIN
     SET NOCOUNT ON;
-    SELECT
-        c.CategoryId, c.Name, c.Description, c.Color, c.CreatedAt,
-        SUM(CASE WHEN v.ItemId IS NULL THEN 0 ELSE 1 END)                  AS ItemCount,
-        CAST(SUM(ISNULL(v.StockValue, 0)) AS DECIMAL(16, 2))               AS StockValue,
-        SUM(CASE WHEN v.StockStatus IN ('low', 'out') THEN 1 ELSE 0 END)   AS AttentionCount
-    FROM dbo.Categories AS c
-    LEFT JOIN dbo.vw_ItemStock AS v ON v.CategoryId = c.CategoryId AND v.IsArchived = 0
-    GROUP BY c.CategoryId, c.Name, c.Description, c.Color, c.CreatedAt
-    ORDER BY c.Name;
+    SELECT CategoryId, Name, Description, Color, CreatedAt, ItemCount, StockValue, AttentionCount
+    FROM dbo.vw_CategorySummary
+    ORDER BY Name;
 END
 GO
 
@@ -321,6 +479,7 @@ BEGIN
 END
 GO
 
+/* Deletes a category, but only when no item (active or archived) uses it. */
 CREATE OR ALTER PROCEDURE dbo.usp_Category_Delete
     @CategoryId INT
 AS
@@ -336,30 +495,29 @@ BEGIN
 END
 GO
 
+/* Suppliers page: suppliers with their item count, last delivery and
+   purchases in the last 30 days. @Search matches the name, contact person,
+   email or phone; [, % and _ in the search text are treated as normal characters. */
 CREATE OR ALTER PROCEDURE dbo.usp_Supplier_List
     @Search NVARCHAR(100) = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
-    DECLARE @Since DATETIME2(0) = DATEADD(DAY, -30, dbo.fn_Now());
     DECLARE @Like NVARCHAR(110) = NULL;
     SET @Search = NULLIF(LTRIM(RTRIM(@Search)), N'');
     IF @Search IS NOT NULL
         SET @Like = N'%' + REPLACE(REPLACE(REPLACE(@Search, N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';
 
     SELECT
-        s.SupplierId, s.Name, s.ContactPerson, s.Phone, s.Email, s.Address, s.IsActive, s.CreatedAt,
-        (SELECT COUNT(*) FROM dbo.Items AS i WHERE i.SupplierId = s.SupplierId AND i.IsArchived = 0) AS ItemCount,
-        (SELECT MAX(b.ReceivedAt) FROM dbo.StockBatches AS b WHERE b.SupplierId = s.SupplierId) AS LastDeliveryAt,
-        (SELECT CAST(ISNULL(SUM(CAST(b.QuantityReceived AS DECIMAL(16, 2)) * b.UnitCost), 0) AS DECIMAL(16, 2))
-           FROM dbo.StockBatches AS b
-          WHERE b.SupplierId = s.SupplierId AND b.ReceivedAt >= @Since) AS Purchases30d
-    FROM dbo.Suppliers AS s
-    WHERE @Like IS NULL OR s.Name LIKE @Like OR s.ContactPerson LIKE @Like OR s.Email LIKE @Like OR s.Phone LIKE @Like
-    ORDER BY s.IsActive DESC, s.Name;
+        SupplierId, Name, ContactPerson, Phone, Email, Address, IsActive, CreatedAt,
+        ItemCount, LastDeliveryAt, Purchases30d
+    FROM dbo.vw_SupplierSummary
+    WHERE @Like IS NULL OR Name LIKE @Like OR ContactPerson LIKE @Like OR Email LIKE @Like OR Phone LIKE @Like
+    ORDER BY IsActive DESC, Name;
 END
 GO
 
+/* Insert when @SupplierId is NULL, otherwise update. */
 CREATE OR ALTER PROCEDURE dbo.usp_Supplier_Save
     @SupplierId    INT = NULL,
     @Name          NVARCHAR(100),
@@ -405,6 +563,8 @@ BEGIN
 END
 GO
 
+/* Deletes a supplier that was never used. A supplier with items or deliveries
+   is kept for the history and can only be marked inactive. */
 CREATE OR ALTER PROCEDURE dbo.usp_Supplier_Delete
     @SupplierId INT
 AS
@@ -756,36 +916,30 @@ BEGIN
     WHERE v.ItemId = @ItemId;
 
     SELECT
-        b.BatchId, b.ReferenceNo, b.SupplierId, s.Name AS SupplierName, b.QuantityReceived, b.QuantityRemaining,
-        b.UnitCost, b.ExpirationDate, b.ReceivedAt,
-        CASE WHEN b.ExpirationDate IS NULL THEN NULL ELSE DATEDIFF(DAY, @Today, b.ExpirationDate) END AS DaysToExpiry
-    FROM dbo.StockBatches AS b
-    LEFT JOIN dbo.Suppliers AS s ON s.SupplierId = b.SupplierId
-    WHERE b.ItemId = @ItemId AND b.QuantityRemaining > 0
-    ORDER BY CASE WHEN b.ExpirationDate IS NULL THEN 1 ELSE 0 END, b.ExpirationDate, b.ReceivedAt, b.BatchId;
+        BatchId, ReferenceNo, SupplierId, SupplierName, QuantityReceived, QuantityRemaining,
+        UnitCost, ExpirationDate, ReceivedAt, DaysToExpiry
+    FROM dbo.vw_BatchStock
+    WHERE ItemId = @ItemId
+    ORDER BY CASE WHEN ExpirationDate IS NULL THEN 1 ELSE 0 END, ExpirationDate, ReceivedAt, BatchId;
 
     SELECT TOP (15)
-        m.MovementId, m.MovementType, m.Reason, m.Quantity, m.UnitCost, m.TotalCost,
-        m.QuantityBefore, m.QuantityAfter, m.ReferenceNo, m.Notes, m.MovementDate, u.FullName AS UserName
-    FROM dbo.StockMovements AS m
-    JOIN dbo.Users AS u ON u.UserId = m.UserId
-    WHERE m.ItemId = @ItemId
-    ORDER BY m.MovementDate DESC, m.MovementId DESC;
+        MovementId, MovementType, Reason, Quantity, UnitCost, TotalCost,
+        QuantityBefore, QuantityAfter, ReferenceNo, Notes, MovementDate, UserName
+    FROM dbo.vw_MovementDetails
+    WHERE ItemId = @ItemId
+    ORDER BY MovementDate DESC, MovementId DESC;
 
+    -- The last 30 days, including days without movements (they show 0).
     ;WITH d10 AS (SELECT v FROM (VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9)) AS t (v)),
     days AS (SELECT DATEADD(DAY, -(a.v + b.v * 10), @Today) AS DayDate
              FROM d10 AS a CROSS JOIN d10 AS b
              WHERE a.v + b.v * 10 < 30)
     SELECT
         d.DayDate,
-        SUM(CASE WHEN m.MovementType = 'IN'  THEN m.Quantity ELSE 0 END) AS InQty,
-        SUM(CASE WHEN m.MovementType = 'OUT' THEN m.Quantity ELSE 0 END) AS OutQty
+        ISNULL(m.InQty, 0)  AS InQty,
+        ISNULL(m.OutQty, 0) AS OutQty
     FROM days AS d
-    LEFT JOIN dbo.StockMovements AS m
-        ON m.ItemId = @ItemId
-       AND m.MovementDate >= CAST(d.DayDate AS DATETIME2(0))
-       AND m.MovementDate < DATEADD(DAY, 1, CAST(d.DayDate AS DATETIME2(0)))
-    GROUP BY d.DayDate
+    LEFT JOIN dbo.vw_DailyItemMovement AS m ON m.ItemId = @ItemId AND m.MovementDay = d.DayDate
     ORDER BY d.DayDate;
 END
 GO
@@ -986,46 +1140,44 @@ BEGIN
     IF @PageSize IS NULL OR @PageSize < 1 SET @PageSize = 20;
     IF @PageSize > 100 SET @PageSize = 100;
 
-    SELECT m.MovementId
+    -- 1. The ids of every movement that matches the filters
+    SELECT v.MovementId
     INTO #Ids
-    FROM dbo.StockMovements AS m
-    JOIN dbo.Items AS i ON i.ItemId = m.ItemId
-    WHERE m.MovementDate >= @From AND m.MovementDate < @To
-      AND (@Type IS NULL OR m.MovementType = @Type)
-      AND (@Reason IS NULL OR m.Reason = @Reason
-           OR (@Reason = N'usage' AND m.Reason IN (N'used', N'sold'))
-           OR (@Reason = N'waste' AND m.Reason IN (N'spoiled', N'expired', N'damaged')))
-      AND (@ItemId IS NULL OR m.ItemId = @ItemId)
-      AND (@CategoryId IS NULL OR i.CategoryId = @CategoryId)
-      AND (@UserId IS NULL OR m.UserId = @UserId)
-      AND (@Like IS NULL OR i.Name LIKE @Like OR i.Sku LIKE @Like OR m.Notes LIKE @Like OR m.ReferenceNo LIKE @Like);
+    FROM dbo.vw_MovementDetails AS v
+    WHERE v.MovementDate >= @From AND v.MovementDate < @To
+      AND (@Type IS NULL OR v.MovementType = @Type)
+      AND (@Reason IS NULL OR v.Reason = @Reason
+           OR (@Reason = N'usage' AND v.Reason IN (N'used', N'sold'))
+           OR (@Reason = N'waste' AND v.Reason IN (N'spoiled', N'expired', N'damaged')))
+      AND (@ItemId IS NULL OR v.ItemId = @ItemId)
+      AND (@CategoryId IS NULL OR v.CategoryId = @CategoryId)
+      AND (@UserId IS NULL OR v.UserId = @UserId)
+      AND (@Like IS NULL OR v.ItemName LIKE @Like OR v.Sku LIKE @Like OR v.Notes LIKE @Like OR v.ReferenceNo LIKE @Like);
 
+    -- 2. One page of them, newest first
     SELECT
-        m.MovementId, m.MovementDate, m.MovementType, m.Reason, m.Quantity, m.UnitCost, m.TotalCost,
-        m.QuantityBefore, m.QuantityAfter, m.ReferenceNo, m.Notes, m.BatchId,
-        i.ItemId, i.Sku, i.Name AS ItemName, i.Unit,
-        c.Name AS CategoryName, c.Color AS CategoryColor,
-        u.FullName AS UserName,
-        b.ExpirationDate
+        v.MovementId, v.MovementDate, v.MovementType, v.Reason, v.Quantity, v.UnitCost, v.TotalCost,
+        v.QuantityBefore, v.QuantityAfter, v.ReferenceNo, v.Notes, v.BatchId,
+        v.ItemId, v.Sku, v.ItemName, v.Unit,
+        v.CategoryName, v.CategoryColor,
+        v.UserName,
+        v.ExpirationDate
     FROM #Ids AS x
-    JOIN dbo.StockMovements AS m ON m.MovementId = x.MovementId
-    JOIN dbo.Items AS i ON i.ItemId = m.ItemId
-    JOIN dbo.Categories AS c ON c.CategoryId = i.CategoryId
-    JOIN dbo.Users AS u ON u.UserId = m.UserId
-    LEFT JOIN dbo.StockBatches AS b ON b.BatchId = m.BatchId AND m.MovementType = 'IN'
-    ORDER BY m.MovementDate DESC, m.MovementId DESC
+    JOIN dbo.vw_MovementDetails AS v ON v.MovementId = x.MovementId
+    ORDER BY v.MovementDate DESC, v.MovementId DESC
     OFFSET (@Page - 1) * @PageSize ROWS FETCH NEXT @PageSize ROWS ONLY;
 
+    -- 3. Totals of all matching movements (not only this page)
     SELECT
         COUNT(*) AS TotalRows,
-        ISNULL(SUM(CASE WHEN m.MovementType = 'IN'  THEN m.Quantity ELSE 0 END), 0) AS InQty,
-        ISNULL(SUM(CASE WHEN m.MovementType = 'OUT' THEN m.Quantity ELSE 0 END), 0) AS OutQty,
-        CAST(ISNULL(SUM(CASE WHEN m.MovementType = 'IN'  THEN m.TotalCost ELSE 0 END), 0) AS DECIMAL(16, 2)) AS InValue,
-        CAST(ISNULL(SUM(CASE WHEN m.MovementType = 'OUT' THEN m.TotalCost ELSE 0 END), 0) AS DECIMAL(16, 2)) AS OutValue,
-        CAST(ISNULL(SUM(CASE WHEN m.MovementType = 'OUT' AND m.Reason IN (N'spoiled', N'expired', N'damaged')
-                             THEN m.TotalCost ELSE 0 END), 0) AS DECIMAL(16, 2)) AS WasteValue
+        ISNULL(SUM(CASE WHEN v.MovementType = 'IN'  THEN v.Quantity ELSE 0 END), 0) AS InQty,
+        ISNULL(SUM(CASE WHEN v.MovementType = 'OUT' THEN v.Quantity ELSE 0 END), 0) AS OutQty,
+        CAST(ISNULL(SUM(CASE WHEN v.MovementType = 'IN'  THEN v.TotalCost ELSE 0 END), 0) AS DECIMAL(16, 2)) AS InValue,
+        CAST(ISNULL(SUM(CASE WHEN v.MovementType = 'OUT' THEN v.TotalCost ELSE 0 END), 0) AS DECIMAL(16, 2)) AS OutValue,
+        CAST(ISNULL(SUM(CASE WHEN v.MovementType = 'OUT' AND v.Reason IN (N'spoiled', N'expired', N'damaged')
+                             THEN v.TotalCost ELSE 0 END), 0) AS DECIMAL(16, 2)) AS WasteValue
     FROM #Ids AS x
-    JOIN dbo.StockMovements AS m ON m.MovementId = x.MovementId;
+    JOIN dbo.vw_MovementDetails AS v ON v.MovementId = x.MovementId;
 END
 GO
 
@@ -1042,9 +1194,9 @@ BEGIN
     SET NOCOUNT ON;
 
     DECLARE @Now DATETIME2(0) = dbo.fn_Now();
-    DECLARE @Today DATETIME2(0) = CAST(CAST(@Now AS DATE) AS DATETIME2(0));
-    DECLARE @Start7 DATETIME2(0) = DATEADD(DAY, -6, @Today);
-    DECLARE @Start14 DATETIME2(0) = DATEADD(DAY, -13, @Today);
+    DECLARE @Today DATE = CAST(@Now AS DATE);
+    DECLARE @Start7 DATE = DATEADD(DAY, -6, @Today);
+    DECLARE @Start14 DATE = DATEADD(DAY, -13, @Today);
 
     ;WITH stock AS
     (
@@ -1062,20 +1214,21 @@ BEGIN
     ),
     moves AS
     (
+        -- vw_DailyItemMovement already holds the totals per item per day
         SELECT
-            SUM(CASE WHEN MovementDate >= @Start7 AND MovementType = 'IN'  THEN TotalCost ELSE 0 END) AS In7,
-            SUM(CASE WHEN MovementDate >= @Start7 AND MovementType = 'OUT' THEN TotalCost ELSE 0 END) AS Out7,
-            SUM(CASE WHEN MovementDate >= @Start7 AND MovementType = 'OUT' AND Reason IN (N'used', N'sold') THEN TotalCost ELSE 0 END) AS Used7,
-            SUM(CASE WHEN MovementDate <  @Start7 AND MovementType = 'OUT' AND Reason IN (N'used', N'sold') THEN TotalCost ELSE 0 END) AS UsedPrev7,
-            SUM(CASE WHEN MovementDate >= @Start7 AND MovementType = 'IN'  AND Reason = N'purchase' THEN TotalCost ELSE 0 END) AS Purchases7,
-            SUM(CASE WHEN MovementDate <  @Start7 AND MovementType = 'IN'  AND Reason = N'purchase' THEN TotalCost ELSE 0 END) AS PurchasesPrev7,
-            SUM(CASE WHEN MovementDate >= @Start7 AND MovementType = 'OUT' AND Reason IN (N'spoiled', N'expired', N'damaged') THEN TotalCost ELSE 0 END) AS Waste7,
-            SUM(CASE WHEN MovementDate <  @Start7 AND MovementType = 'OUT' AND Reason IN (N'spoiled', N'expired', N'damaged') THEN TotalCost ELSE 0 END) AS WastePrev7,
-            SUM(CASE WHEN MovementDate >= @Today THEN 1 ELSE 0 END) AS TodayMovements,
-            SUM(CASE WHEN MovementDate >= @Today AND MovementType = 'IN'  THEN 1 ELSE 0 END) AS TodayIn,
-            SUM(CASE WHEN MovementDate >= @Today AND MovementType = 'OUT' THEN 1 ELSE 0 END) AS TodayOut
-        FROM dbo.StockMovements
-        WHERE MovementDate >= @Start14
+            SUM(CASE WHEN MovementDay >= @Start7 THEN InValue ELSE 0 END)       AS In7,
+            SUM(CASE WHEN MovementDay >= @Start7 THEN OutValue ELSE 0 END)      AS Out7,
+            SUM(CASE WHEN MovementDay >= @Start7 THEN UsedValue ELSE 0 END)     AS Used7,
+            SUM(CASE WHEN MovementDay <  @Start7 THEN UsedValue ELSE 0 END)     AS UsedPrev7,
+            SUM(CASE WHEN MovementDay >= @Start7 THEN PurchaseValue ELSE 0 END) AS Purchases7,
+            SUM(CASE WHEN MovementDay <  @Start7 THEN PurchaseValue ELSE 0 END) AS PurchasesPrev7,
+            SUM(CASE WHEN MovementDay >= @Start7 THEN WasteValue ELSE 0 END)    AS Waste7,
+            SUM(CASE WHEN MovementDay <  @Start7 THEN WasteValue ELSE 0 END)    AS WastePrev7,
+            SUM(CASE WHEN MovementDay >= @Today THEN MovementCount ELSE 0 END)  AS TodayMovements,
+            SUM(CASE WHEN MovementDay >= @Today THEN InCount ELSE 0 END)        AS TodayIn,
+            SUM(CASE WHEN MovementDay >= @Today THEN OutCount ELSE 0 END)       AS TodayOut
+        FROM dbo.vw_DailyItemMovement
+        WHERE MovementDay >= @Start14
     )
     SELECT
         s.ActiveItems, s.OkCount, s.LowCount, s.OutCount, s.ExpiringItems, s.ExpiredItems, s.ExpiryAlertItems,
@@ -1115,15 +1268,15 @@ BEGIN
              FROM n WHERE i < @Days),
     agg AS
     (
+        -- Totals per day for all items together
         SELECT
-            CAST(MovementDate AS DATE) AS DayDate,
-            SUM(CASE WHEN MovementType = 'OUT' AND Reason IN (N'used', N'sold') THEN TotalCost ELSE 0 END) AS UsedValue,
-            SUM(CASE WHEN MovementType = 'IN' AND Reason = N'purchase' THEN TotalCost ELSE 0 END) AS PurchaseValue,
-            SUM(CASE WHEN MovementType = 'OUT' AND Reason IN (N'spoiled', N'expired', N'damaged') THEN TotalCost ELSE 0 END) AS WasteValue
-        FROM dbo.StockMovements
-        WHERE MovementDate >= CAST(@PrevStart AS DATETIME2(0))
-          AND MovementDate < DATEADD(DAY, 1, CAST(@Today AS DATETIME2(0)))
-        GROUP BY CAST(MovementDate AS DATE)
+            MovementDay AS DayDate,
+            SUM(UsedValue)     AS UsedValue,
+            SUM(PurchaseValue) AS PurchaseValue,
+            SUM(WasteValue)    AS WasteValue
+        FROM dbo.vw_DailyItemMovement
+        WHERE MovementDay >= @PrevStart AND MovementDay <= @Today
+        GROUP BY MovementDay
     )
     SELECT
         d.DayDate,
@@ -1151,22 +1304,16 @@ BEGIN
     IF @Days IS NULL OR @Days NOT IN (7, 14, 30, 90) SET @Days = 30;
     IF @Top IS NULL OR @Top < 1 OR @Top > 20 SET @Top = 6;
 
-    SELECT
-        c.CategoryId, c.Name, c.Color,
-        SUM(CASE WHEN v.ItemId IS NULL THEN 0 ELSE 1 END) AS ItemCount,
-        CAST(SUM(ISNULL(v.StockValue, 0)) AS DECIMAL(16, 2)) AS StockValue
-    FROM dbo.Categories AS c
-    LEFT JOIN dbo.vw_ItemStock AS v ON v.CategoryId = c.CategoryId AND v.IsArchived = 0
-    GROUP BY c.CategoryId, c.Name, c.Color
-    ORDER BY StockValue DESC, c.Name;
+    SELECT CategoryId, Name, Color, ItemCount, StockValue
+    FROM dbo.vw_CategorySummary
+    ORDER BY StockValue DESC, Name;
 
     SELECT TOP (@Top)
-        i.ItemId, i.Name, i.Unit, c.Color AS CategoryColor,
+        v.ItemId, v.Name, v.Unit, v.CategoryColor,
         u.OutQty, CAST(u.OutValue AS DECIMAL(16, 2)) AS OutValue
     FROM dbo.fn_ItemUsage(@Days) AS u
-    JOIN dbo.Items AS i ON i.ItemId = u.ItemId
-    JOIN dbo.Categories AS c ON c.CategoryId = i.CategoryId
-    ORDER BY u.OutValue DESC, i.Name;
+    JOIN dbo.vw_ItemStock AS v ON v.ItemId = u.ItemId
+    ORDER BY u.OutValue DESC, v.Name;
 END
 GO
 
@@ -1195,17 +1342,16 @@ BEGIN
              CAST(v.QuantityOnHand AS DECIMAL(12, 2)) / NULLIF(v.ReorderLevel, 0),
              v.Name;
 
+    -- vw_BatchStock only holds batches that still have stock
     SELECT TOP (@Top)
-        b.BatchId, b.ItemId, i.Name AS ItemName, i.Sku, i.Unit, b.QuantityRemaining, b.ExpirationDate,
-        DATEDIFF(DAY, @Today, b.ExpirationDate) AS DaysLeft,
-        CAST(CAST(b.QuantityRemaining AS DECIMAL(16, 2)) * b.UnitCost AS DECIMAL(16, 2)) AS Value
-    FROM dbo.StockBatches AS b
-    JOIN dbo.Items AS i ON i.ItemId = b.ItemId
-    WHERE b.QuantityRemaining > 0
-      AND i.IsArchived = 0
-      AND b.ExpirationDate IS NOT NULL
-      AND b.ExpirationDate <= DATEADD(DAY, 7, @Today)
-    ORDER BY b.ExpirationDate, i.Name;
+        BatchId, ItemId, ItemName, Sku, Unit, QuantityRemaining, ExpirationDate,
+        DaysToExpiry AS DaysLeft,
+        RemainingValue AS Value
+    FROM dbo.vw_BatchStock
+    WHERE ItemIsArchived = 0
+      AND ExpirationDate IS NOT NULL
+      AND ExpirationDate <= DATEADD(DAY, 7, @Today)
+    ORDER BY ExpirationDate, ItemName;
 END
 GO
 
@@ -1251,22 +1397,19 @@ BEGIN
         SET @Like = N'%' + REPLACE(REPLACE(REPLACE(@Search, N'[', N'[[]'), N'%', N'[%]'), N'_', N'[_]') + N'%';
 
     SELECT TOP (50000)
-        m.MovementDate, i.Sku, i.Name AS ItemName, c.Name AS CategoryName, m.MovementType, m.Reason,
-        m.Quantity, i.Unit, m.UnitCost, m.TotalCost, m.QuantityBefore, m.QuantityAfter,
-        m.ReferenceNo, m.Notes, u.FullName AS UserName
-    FROM dbo.StockMovements AS m
-    JOIN dbo.Items AS i ON i.ItemId = m.ItemId
-    JOIN dbo.Categories AS c ON c.CategoryId = i.CategoryId
-    JOIN dbo.Users AS u ON u.UserId = m.UserId
-    WHERE m.MovementDate >= @From AND m.MovementDate < @To
-      AND (@Type IS NULL OR m.MovementType = @Type)
-      AND (@Reason IS NULL OR m.Reason = @Reason
-           OR (@Reason = N'usage' AND m.Reason IN (N'used', N'sold'))
-           OR (@Reason = N'waste' AND m.Reason IN (N'spoiled', N'expired', N'damaged')))
-      AND (@ItemId IS NULL OR m.ItemId = @ItemId)
-      AND (@CategoryId IS NULL OR i.CategoryId = @CategoryId)
-      AND (@Like IS NULL OR i.Name LIKE @Like OR i.Sku LIKE @Like OR m.Notes LIKE @Like OR m.ReferenceNo LIKE @Like)
-    ORDER BY m.MovementDate DESC, m.MovementId DESC;
+        MovementDate, Sku, ItemName, CategoryName, MovementType, Reason,
+        Quantity, Unit, UnitCost, TotalCost, QuantityBefore, QuantityAfter,
+        ReferenceNo, Notes, UserName
+    FROM dbo.vw_MovementDetails
+    WHERE MovementDate >= @From AND MovementDate < @To
+      AND (@Type IS NULL OR MovementType = @Type)
+      AND (@Reason IS NULL OR Reason = @Reason
+           OR (@Reason = N'usage' AND Reason IN (N'used', N'sold'))
+           OR (@Reason = N'waste' AND Reason IN (N'spoiled', N'expired', N'damaged')))
+      AND (@ItemId IS NULL OR ItemId = @ItemId)
+      AND (@CategoryId IS NULL OR CategoryId = @CategoryId)
+      AND (@Like IS NULL OR ItemName LIKE @Like OR Sku LIKE @Like OR Notes LIKE @Like OR ReferenceNo LIKE @Like)
+    ORDER BY MovementDate DESC, MovementId DESC;
 END
 GO
 
