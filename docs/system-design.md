@@ -371,10 +371,13 @@ The view `vw_ItemStock` adds computed values per item: stock value (remaining ba
 
 ## 11. User interface design
 
-The interface follows the visual direction of the [ERP – Inventory Management SaaS](https://www.behance.net/gallery/227592989/ERP-Inventory-Management-SaaS-for-ecommerce-business) case study on Behance, adapted for a café stock room:
+The look of the interface is a vintage café, inspired by the [Regency Café](https://dribbble.com/shots/27605106-Regency-Caf-Vintage-Restaurant-Caf-Website-UI-UX-Design) website concept on Dribbble. The dashboard and table layout follows the [ERP – Inventory Management SaaS](https://www.behance.net/gallery/227592989/ERP-Inventory-Management-SaaS-for-ecommerce-business) case study on Behance, adapted for a café stock room. No images or assets from either project are used.
 
-- a narrow icon rail for navigation, with a badge showing how many items need reordering
-- a light grey canvas with white cards and black primary buttons
+- a masthead with the date, the Cafe Marahuyo logo in the centre, a search box and the avatar menu (Change password, Sign out) at the top right
+- a navigation bar under the masthead, with a badge showing how many items need reordering; on a phone it becomes a dark bar at the bottom of the screen
+- warm cream paper, beige and butter panels, dark espresso buttons and a rust accent
+- uppercase Montserrat headings and Inter body text
+- a dark band at the top of the dashboard and a dark footer with the café name in large letters
 - a KPI strip at the top of each page, with the change against the previous period
 - segmented controls for status tabs and period switches, with live counts
 - status pills with a coloured dot (in stock, low stock, out of stock, expiring)

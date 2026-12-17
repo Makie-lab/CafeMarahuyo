@@ -107,8 +107,9 @@
       rowsById = new Map(data.rows.map((r) => [String(r.ItemId), r]));
       document.querySelectorAll('[data-count]').forEach((el) => { el.textContent = fmt.number(data.counts[el.dataset.count] ?? 0); });
       const attention = Number(data.counts.LowCount || 0) + Number(data.counts.OutCount || 0);
+      const active = Number(data.counts.AllCount || 0);
       document.getElementById('items-subtitle').textContent =
-        `${fmt.number(data.counts.AllCount || 0)} active items · ${attention ? `${attention} need reordering` : 'nothing needs reordering'}`;
+        `${fmt.number(active)} active item${active === 1 ? '' : 's'} · ${attention ? `${attention} need${attention === 1 ? 's' : ''} reordering` : 'nothing needs reordering'}`;
 
       if (!data.rows.length && data.total > 0 && state.page > 1) {
         state.page = Math.ceil(data.total / state.pageSize);

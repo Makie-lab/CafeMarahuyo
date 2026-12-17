@@ -82,8 +82,8 @@
     const data = {
       labels,
       datasets: [
-        { label: 'Stock in', data: daily.map((d) => Number(d.InQty)), backgroundColor: '#22c55e', borderRadius: 4, maxBarThickness: 14 },
-        { label: 'Stock out', data: daily.map((d) => Number(d.OutQty)), backgroundColor: '#18181b', borderRadius: 4, maxBarThickness: 14 },
+        { label: 'Stock in', data: daily.map((d) => Number(d.InQty)), backgroundColor: '#6B9A4F', borderRadius: 3, maxBarThickness: 14 },
+        { label: 'Stock out', data: daily.map((d) => Number(d.OutQty)), backgroundColor: '#29261F', borderRadius: 3, maxBarThickness: 14 },
       ],
     };
     if (chart) { chart.data = data; chart.update(); return; }
@@ -93,7 +93,7 @@
         interaction: { mode: 'index', intersect: false },
         scales: {
           x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } },
-          y: { beginAtZero: true, grid: { color: '#f1f1f3' }, border: { display: false }, ticks: { precision: 0 } },
+          y: { beginAtZero: true, grid: { color: '#ECE5D5' }, border: { display: false }, ticks: { precision: 0 } },
         },
         plugins: { tooltip: { callbacks: { label: (c) => ` ${c.dataset.label}: ${fmt.qty(c.parsed.y, item?.Unit)}` } } },
       },

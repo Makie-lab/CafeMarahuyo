@@ -3,7 +3,7 @@
 use App\Auth;
 
 $canManage = Auth::can('catalog.manage', $user);
-$colors = ['#7C4A2D', '#B45309', '#F59E0B', '#16A34A', '#0D9488', '#3B82F6', '#6366F1', '#DB2777', '#DC2626', '#64748B'];
+$colors = ['#7C4A2D', '#923806', '#B8742A', '#C9A227', '#5E7A3A', '#3F6B5A', '#4A6A82', '#7A4E6B', '#A8433A', '#6F6253'];
 ?>
 <header class="page-head">
     <div>

@@ -1,6 +1,6 @@
 <?php
 /**
- * App shell: icon rail + main content.
+ * App shell: masthead (date, café logo, search, account), navigation, main content, footer.
  * @var string $title @var string $active @var array $user @var string $content
  * @var list<string> $scripts @var bool $charts @var list<string> $dialogs
  */
@@ -25,34 +25,55 @@ $canManageCatalog = Auth::can('catalog.manage', $user);
       data-role="<?= e($user['Role'] ?? '') ?>"
       data-can-manage-items="<?= $canManageItems ? '1' : '0' ?>"
       data-can-manage-catalog="<?= $canManageCatalog ? '1' : '0' ?>">
+<a class="skip-link" href="#main">Skip to content</a>
 <div class="app">
-    <aside class="rail" aria-label="Main navigation">
-        <a class="rail-logo" href="/dashboard.php" aria-label="Cafe Marahuyo Inventory — Dashboard"><?= icon('coffee') ?></a>
-        <nav class="rail-nav">
-            <?php foreach (View::NAV as $key => [$label, $iconName, $url, $permission]): ?>
+    <header class="masthead">
+        <div class="masthead-top">
+            <p class="masthead-meta"><?= e(date('l, j F Y')) ?><span> · Stock room</span></p>
+            <a class="wordmark" href="/dashboard.php" aria-label="Cafe Marahuyo Inventory — Dashboard">
+                <img class="wordmark-logo" src="<?= e(asset('img/logo-mark.png')) ?>" alt="" width="587" height="234">
+                <span class="wordmark-sub">Inventory Management</span>
+            </a>
+            <div class="masthead-actions">
+                <form class="masthead-search" method="get" action="/items.php" role="search">
+                    <?= icon('search', 'icon-sm') ?>
+                    <input type="search" name="search" placeholder="Search items" aria-label="Search items by name or SKU" autocomplete="off">
+                </form>
+                <button type="button" class="avatar" data-menu="user-menu" aria-haspopup="menu" aria-label="Account menu for <?= e($user['FullName']) ?>">
+                    <?= e(View::initials($user['FullName'])) ?>
+                </button>
+            </div>
+        </div>
+        <nav class="nav" aria-label="Main navigation">
+            <?php foreach (View::NAV as $key => [$label, $iconName, $url, $permission, $short]): ?>
                 <?php if ($permission !== null && !Auth::can($permission, $user)) continue; ?>
                 <a href="<?= e($url) ?>"
-                   class="rail-link<?= $active === $key ? ' is-active' : '' ?>"
-                   data-tip="<?= e($label) ?>" aria-label="<?= e($label) ?>"
+                   class="nav-link<?= $active === $key ? ' is-active' : '' ?>"
+                   aria-label="<?= e($label) ?>"
                    <?= $active === $key ? 'aria-current="page"' : '' ?>
                    <?= $key === 'items' ? 'data-nav-badge="attention"' : '' ?>>
                     <?= icon($iconName) ?>
+                    <span class="nav-label"><?= e($label) ?></span>
+                    <span class="nav-label-short" aria-hidden="true"><?= e($short) ?></span>
                 </a>
             <?php endforeach; ?>
         </nav>
-        <div class="rail-spacer"></div>
-        <div class="rail-user">
-            <button type="button" class="avatar" data-menu="user-menu" aria-haspopup="menu" aria-label="Account menu for <?= e($user['FullName']) ?>">
-                <?= e(View::initials($user['FullName'])) ?>
-            </button>
-        </div>
-    </aside>
+    </header>
 
     <main class="main" id="main">
         <div class="container">
             <?= $content ?>
         </div>
     </main>
+
+    <footer class="site-foot">
+        <div class="site-foot-row">
+            <span>Cafe Marahuyo · Inventory Management System</span>
+            <span>Signed in as <?= e($user['FullName']) ?> · <?= e(Auth::roleLabel($user['Role'])) ?></span>
+            <span>© <?= e(date('Y')) ?> Cafe Marahuyo</span>
+        </div>
+        <div class="site-foot-mark" aria-hidden="true">Cafe Marahuyo</div>
+    </footer>
 </div>
 
 <div class="menu" id="user-menu" role="menu" hidden>

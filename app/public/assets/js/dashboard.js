@@ -3,7 +3,7 @@
   'use strict';
   const { api, fmt, esc, icon, delta, toast } = window.CM;
 
-  const COLORS = { ok: '#22c55e', low: '#f59e0b', out: '#ef4444', ink: '#18181b', prev: '#a1a1aa' };
+  const COLORS = { ok: '#6B9A4F', low: '#D9A02E', out: '#C0472C', ink: '#29261F', prev: '#B8A98C' };
   const METRICS = {
     used: { label: 'Usage', key: 'UsedValue', prevKey: 'PrevUsedValue', verb: 'used', better: null },
     purchase: { label: 'Deliveries', key: 'PurchaseValue', prevKey: 'PrevPurchaseValue', verb: 'received', better: null },
@@ -55,7 +55,7 @@
 
     const today = Number(s.TodayMovements);
     document.getElementById('dash-subtitle').textContent =
-      `${fmt.longToday()} · ${today === 0 ? 'No stock movements yet today' : `${fmt.number(today)} stock movement${today === 1 ? '' : 's'} recorded today`}`;
+      today === 0 ? 'No stock movements yet today.' : `${fmt.number(today)} stock movement${today === 1 ? '' : 's'} recorded today.`;
   }
 
   /* ── Stock health donut ────────────────────────────────────────── */
@@ -72,7 +72,7 @@
         <a class="grow" href="${p.href}">${p.label}</a>
         <strong>${fmt.number(p.value)}</strong>
         <span class="muted" style="width:44px;text-align:right">${total ? Math.round((p.value / total) * 100) : 0}%</span></li>`).join('') +
-      `<li><span class="dot" style="background:#a1a1aa"></span><a class="grow" href="/items.php?status=expiring">Expiring within 7 days</a><strong>${fmt.number(s.ExpiryAlertItems)}</strong><span style="width:44px"></span></li>`;
+      `<li><span class="dot" style="background:${COLORS.prev}"></span><a class="grow" href="/items.php?status=expiring">Expiring within 7 days</a><strong>${fmt.number(s.ExpiryAlertItems)}</strong><span style="width:44px"></span></li>`;
 
     const data = { labels: parts.map((p) => p.label), datasets: [{ data: parts.map((p) => p.value), backgroundColor: parts.map((p) => p.color), borderWidth: 0, hoverOffset: 4 }] };
     if (healthChart) { healthChart.data = data; healthChart.update(); return; }
@@ -208,8 +208,8 @@
 
     const ctx = document.getElementById('trend-chart');
     const gradient = ctx.getContext('2d').createLinearGradient(0, 0, 0, 300);
-    gradient.addColorStop(0, 'rgba(24,24,27,0.10)');
-    gradient.addColorStop(1, 'rgba(24,24,27,0)');
+    gradient.addColorStop(0, 'rgba(146,56,6,0.14)');
+    gradient.addColorStop(1, 'rgba(146,56,6,0)');
 
     const datasets = [{
       label: 'This period', data: current, borderColor: COLORS.ink, backgroundColor: gradient, fill: true,
@@ -228,7 +228,7 @@
         interaction: { mode: 'index', intersect: false },
         scales: {
           x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } },
-          y: { beginAtZero: true, grid: { color: '#f1f1f3' }, border: { display: false }, ticks: { callback: (v) => fmt.moneyWhole(v) } },
+          y: { beginAtZero: true, grid: { color: '#ECE5D5' }, border: { display: false }, ticks: { callback: (v) => fmt.moneyWhole(v) } },
         },
         plugins: {
           tooltip: {

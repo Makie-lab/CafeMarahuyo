@@ -7,7 +7,7 @@ These files are bundled so the system works without internet access.
 | Chart.js 4.6.3 | vendor/chart.umd.min.js | MIT — https://github.com/chartjs/Chart.js/blob/master/LICENSE.md |
 | Inter (Fontsource 5.3.1) | fonts/inter-latin-*.woff2 | SIL Open Font License 1.1 (text below) |
 | Lucide icons 1.89.0 | icons/sprite.svg | ISC (text below) |
-| Great Vibes (Fontsource 5.3.1) | fonts/great-vibes-latin-400-normal.woff2 | SIL Open Font License 1.1 (text below) |
+| Montserrat (Fontsource 5.3.1) | fonts/montserrat-latin-*.woff2, fonts/montserrat-latin-ext-*.woff2 | SIL Open Font License 1.1 (text below) |
 
 ## Lucide — ISC License
 
@@ -169,10 +169,10 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## Great Vibes — SIL Open Font License 1.1
+## Montserrat — SIL Open Font License 1.1
 
 ```
-Copyright 2010 The Great Vibes Pro Project Authors (https://github.com/googlefonts/great-vibes)
+Copyright 2011 The Montserrat Project Authors (https://github.com/JulietaUla/Montserrat) Montserrat-Italic[wght].ttf: Copyright 2011 The Montserrat Project Authors (https://github.com/JulietaUla/Montserrat)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

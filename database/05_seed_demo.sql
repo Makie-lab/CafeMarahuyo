@@ -33,11 +33,11 @@ IF NOT EXISTS (SELECT 1 FROM dbo.Categories)
     INSERT dbo.Categories (Name, Description, Color)
     VALUES
         (N'Coffee Beans',         N'Whole bean and ground coffee',            '#7C4A2D'),
-        (N'Milk & Dairy',         N'Fresh milk, cream and plant-based milk',  '#3B82F6'),
-        (N'Syrups & Sauces',      N'Flavor syrups and sauces',                '#F59E0B'),
-        (N'Tea & Powders',        N'Matcha, tea and drink powders',           '#16A34A'),
-        (N'Pastries & Food',      N'Baked goods and sandwiches',              '#DB2777'),
-        (N'Packaging & Supplies', N'Cups, lids, straws, napkins and sugar',   '#64748B');
+        (N'Milk & Dairy',         N'Fresh milk, cream and plant-based milk',  '#4A6A82'),
+        (N'Syrups & Sauces',      N'Flavor syrups and sauces',                '#B8742A'),
+        (N'Tea & Powders',        N'Matcha, tea and drink powders',           '#5E7A3A'),
+        (N'Pastries & Food',      N'Baked goods and sandwiches',              '#A8433A'),
+        (N'Packaging & Supplies', N'Cups, lids, straws, napkins and sugar',   '#6F6253');
 
 IF NOT EXISTS (SELECT 1 FROM dbo.Suppliers)
     INSERT dbo.Suppliers (Name, ContactPerson, Phone, Email, Address)

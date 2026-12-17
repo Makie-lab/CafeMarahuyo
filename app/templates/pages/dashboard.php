@@ -1,13 +1,14 @@
 <?php /** @var array $user */ ?>
-<header class="page-head">
+<header class="page-head page-hero">
     <div>
+        <p class="eyebrow">Good day, <?= e($user['FullName']) ?></p>
         <h1>Dashboard</h1>
-        <p class="page-sub" id="dash-subtitle">Good day, <?= e(explode(' ', $user['FullName'])[0]) ?>. Here is what is happening in the stock room.</p>
+        <p class="page-sub" id="dash-subtitle">Here is what is happening in the stock room.</p>
     </div>
     <div class="page-actions">
-        <a class="btn btn-secondary" href="/api/export.php?type=inventory"><?= icon('download') ?> Export inventory</a>
-        <button type="button" class="btn btn-secondary" data-stock="out"><?= icon('package-minus') ?> Stock out</button>
-        <button type="button" class="btn btn-primary" data-stock="in"><?= icon('package-plus') ?> Stock in</button>
+        <button type="button" class="btn btn-cream" data-stock="in"><?= icon('package-plus') ?> Stock in</button>
+        <button type="button" class="btn btn-outline-light" data-stock="out"><?= icon('package-minus') ?> Stock out</button>
+        <a class="btn btn-outline-light" href="/api/export.php?type=inventory"><?= icon('download') ?> Export inventory</a>
     </div>
 </header>
 
@@ -67,7 +68,7 @@
 </div>
 
 <div class="grid grid-2">
-    <section class="card" aria-labelledby="low-title">
+    <section class="card card-butter" aria-labelledby="low-title">
         <div class="card-head">
             <h2 id="low-title">Reorder soon <span class="count-chip red" id="low-count">0</span></h2>
             <a class="card-link" href="/items.php?status=low">All low stock <?= icon('chevron-right', 'icon-sm') ?></a>
@@ -77,7 +78,7 @@
         </div>
     </section>
 
-    <section class="card" aria-labelledby="exp-title">
+    <section class="card card-band" aria-labelledby="exp-title">
         <div class="card-head">
             <h2 id="exp-title">Expiring within 7 days <span class="count-chip amber" id="exp-count">0</span></h2>
             <a class="card-link" href="/items.php?status=expiring">All expiring <?= icon('chevron-right', 'icon-sm') ?></a>

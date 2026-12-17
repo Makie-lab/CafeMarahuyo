@@ -29,7 +29,7 @@
         ? `<button type="button" class="btn btn-ghost btn-icon btn-sm" data-row-menu="${r.SupplierId}" aria-label="Actions for ${esc(r.Name)}">${icon('ellipsis')}</button>`
         : '';
       return `<tr>
-        <td class="cell-primary"><div class="cell-item">${CM.swatch('#18181b', CM.initials(r.Name))}
+        <td class="cell-primary"><div class="cell-item">${CM.swatch('#662817', CM.initials(r.Name))}
           <div><div class="cell-title">${esc(r.Name)}</div><div class="cell-sub">${esc(r.ContactPerson || 'No contact person')}${r.Address ? ` · ${esc(r.Address)}` : ''}</div></div></div></td>
         <td class="hide-sm">${contact || '<span class="muted">—</span>'}</td>
         <td class="num tabular" data-label="Items"><a href="/items.php?supplierId=${r.SupplierId}">${fmt.number(r.ItemCount)}</a></td>

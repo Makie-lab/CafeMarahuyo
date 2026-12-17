@@ -121,9 +121,6 @@
       if (p === 0) return c === 0 ? 0 : null;
       return ((c - p) / p) * 100;
     },
-    longToday() {
-      return new Date().toLocaleDateString('en-PH', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-    },
   };
 
   function esc(value) {
@@ -382,7 +379,7 @@
       pagesHtml += `<button type="button" data-page="${p}" class="${p === page ? 'is-active' : ''}" aria-label="Page ${p}" ${p === page ? 'aria-current="page"' : ''}>${p}</button>`;
     });
     container.innerHTML = `
-      <span>${from}–${to} of ${fmt.number(total)} ${esc(noun)}</span>
+      <span>${from === to ? from : `${from}–${to}`} of ${fmt.number(total)} ${esc(total === 1 ? noun.replace(/s$/, '') : noun)}</span>
       <nav class="pager" aria-label="Pages">
         <button type="button" data-page="1" ${page <= 1 ? 'disabled' : ''} aria-label="First page">${icon('chevrons-left', 'icon-sm')}</button>
         <button type="button" data-page="${page - 1}" ${page <= 1 ? 'disabled' : ''} aria-label="Previous page">${icon('chevron-left', 'icon-sm')}</button>
@@ -635,9 +632,9 @@
     const link = document.querySelector('[data-nav-badge="attention"]');
     if (!link) return;
     api.get('dashboard.php', { action: 'badge' }).then((data) => {
-      let badge = link.querySelector('.rail-badge');
+      let badge = link.querySelector('.nav-badge');
       if (data.attention > 0) {
-        if (!badge) { badge = document.createElement('span'); badge.className = 'rail-badge'; link.appendChild(badge); }
+        if (!badge) { badge = document.createElement('span'); badge.className = 'nav-badge'; link.appendChild(badge); }
         badge.textContent = data.attention > 99 ? '99+' : String(data.attention);
         link.setAttribute('aria-label', `Inventory — ${data.attention} item${data.attention === 1 ? '' : 's'} need reordering`);
       } else {
@@ -645,7 +642,7 @@
       }
     }).catch(() => {});
   }
-  if (document.querySelector('.rail')) {
+  if (document.querySelector('.nav')) {
     refreshBadge();
     document.addEventListener('stock:changed', refreshBadge);
   }
@@ -653,15 +650,15 @@
   /* ── Chart.js defaults ───────────────────────────────────────────── */
   if (window.Chart) {
     const C = window.Chart;
-    // Same font stack as the page (Apple system font, then Inter).
+    // Same font stack as the page (Inter, then the system font).
     C.defaults.font.family = getComputedStyle(document.documentElement).getPropertyValue('--font').trim()
-      || "-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Inter, 'Segoe UI', sans-serif";
+      || "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
     C.defaults.font.size = 12;
-    C.defaults.color = '#71717a';
-    C.defaults.borderColor = '#efeff1';
+    C.defaults.color = '#756552';
+    C.defaults.borderColor = '#ECE5D5';
     C.defaults.plugins.legend.display = false;
     Object.assign(C.defaults.plugins.tooltip, {
-      backgroundColor: '#18181b', titleColor: '#fff', bodyColor: '#e4e4e7', padding: 10,
+      backgroundColor: '#29261F', titleColor: '#F7F1E3', bodyColor: '#E4D9C3', padding: 10,
       cornerRadius: 8, displayColors: true, boxPadding: 4, titleFont: { weight: '600' },
     });
     C.defaults.maintainAspectRatio = false;

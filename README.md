@@ -21,7 +21,7 @@ Built with **PHP 8.4, HTML, CSS and JavaScript** on **Microsoft SQL Server 2022*
 | Suppliers, categories | Contact details, last delivery, purchases in the last 30 days, item counts, share of inventory value |
 | User accounts | Three roles (administrator, inventory manager, staff), enable/disable accounts, reset passwords |
 
-Works on desktop, tablet and phone. Tables turn into cards on narrow screens.
+Works on desktop, tablet and phone. The pages are listed in the navigation bar under the café logo, and the search box and the avatar menu (**Change password**, **Sign out**) are at the top right. On a phone the navigation moves to a bar at the bottom of the screen, and tables turn into cards on narrow screens.
 
 ## Requirements (Mac)
 
@@ -100,7 +100,7 @@ To look at the tables directly, connect a SQL client such as VS Code with the MS
 app/
   public/            web root served by Apache (pages, api/, assets/)
     api/             JSON endpoints called by the page scripts
-    assets/          app.css, page scripts, Chart.js, Inter font, icon sprite
+    assets/          app.css, page scripts, Chart.js, Inter and Montserrat fonts, café logo, icon sprite
   src/               PHP classes: Database, Auth, Csrf, Validator, Api, View …
   templates/         page layout, pages and dialogs
   bin/               command-line tools (password reset)
@@ -224,6 +224,7 @@ The settings between the `---` lines at the top of each file (theme, layout, fon
 
 ## Credits
 
-- UI direction inspired by [ERP – Inventory Management SaaS for ecommerce business](https://www.behance.net/gallery/227592989/ERP-Inventory-Management-SaaS-for-ecommerce-business) (Taras Voloshyn and Che IT Group, Behance). No images or assets from that project are included.
-- Fonts: the Apple system font (SF Pro) on Apple devices. Bundled for other systems and for the sign-in title: [Inter](https://rsms.me/inter/) and [Great Vibes](https://github.com/googlefonts/great-vibes) (both SIL OFL 1.1).
+- Look and feel (cream and espresso colours, uppercase headings, pill buttons, the masthead with a centred logo and the dark footer) inspired by [Regency Café – Vintage Restaurant & Café Website UI/UX Design](https://dribbble.com/shots/27605106-Regency-Caf-Vintage-Restaurant-Caf-Website-UI-UX-Design) (Ahaan Software, Dribbble). The dashboard and table layout (key figures, status tabs, row menus) follows [ERP – Inventory Management SaaS for ecommerce business](https://www.behance.net/gallery/227592989/ERP-Inventory-Management-SaaS-for-ecommerce-business) (Taras Voloshyn and Che IT Group, Behance). No images or assets from either project are included.
+- Logo: the Cafe Marahuyo logo, the same artwork as `src/CafeMarahuyo.Api/wwwroot/assets/logo.png` on the `main` branch.
+- Fonts (bundled, SIL OFL 1.1): [Montserrat](https://github.com/JulietaUla/Montserrat) for headings and numbers, [Inter](https://rsms.me/inter/) for text.
 - Bundled libraries: [Chart.js](https://www.chartjs.org/) (MIT), [Lucide](https://lucide.dev/) icons (ISC). See `app/public/assets/vendor/THIRD-PARTY-LICENSES.md`.

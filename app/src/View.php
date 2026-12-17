@@ -7,14 +7,17 @@ namespace App;
 /** Renders PHP templates from app/templates. */
 final class View
 {
-    /** Navigation shown in the left rail: key => [label, icon, url, permission|null]. */
+    /**
+     * Main navigation under the masthead: key => [label, icon, url, permission|null, short label].
+     * The short label is used in the bottom bar on phones.
+     */
     public const NAV = [
-        'dashboard' => ['Dashboard', 'layout-dashboard', '/dashboard.php', null],
-        'items' => ['Inventory', 'package', '/items.php', null],
-        'movements' => ['Stock movements', 'arrow-left-right', '/movements.php', null],
-        'suppliers' => ['Suppliers', 'truck', '/suppliers.php', null],
-        'categories' => ['Categories', 'tags', '/categories.php', null],
-        'users' => ['User accounts', 'users', '/users.php', 'users.manage'],
+        'dashboard' => ['Dashboard', 'layout-dashboard', '/dashboard.php', null, 'Dashboard'],
+        'items' => ['Inventory', 'package', '/items.php', null, 'Inventory'],
+        'movements' => ['Stock movements', 'arrow-left-right', '/movements.php', null, 'Movements'],
+        'suppliers' => ['Suppliers', 'truck', '/suppliers.php', null, 'Suppliers'],
+        'categories' => ['Categories', 'tags', '/categories.php', null, 'Categories'],
+        'users' => ['User accounts', 'users', '/users.php', 'users.manage', 'Users'],
     ];
 
     /**
